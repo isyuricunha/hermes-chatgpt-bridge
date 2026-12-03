@@ -232,3 +232,37 @@ test('real Chromium clears only an exactly proven completed bridge draft on a ma
   assert.equal(await composerText(existing),text);
  }finally{await fs.rm(file,{force:true});await source.close();await landing.close();}
 });
+
+test('verified Project landing is reused without a second navigation or losing route ownership',async()=>{
+ const {resolveProject,getProjectChat}=await import('../project_router.mjs');
+ const pid='g-p-'+'c'.repeat(32),name='Benchmark Project',root='https://chatgpt.com/',home=root+'g/'+pid,landing=home+'/project';
+ const sidebar='<button aria-label="Add new project"></button><div data-app-action-sidebar-project-id="'+pid+'" data-app-action-sidebar-project-label="'+name+'"></div>';
+ const markup=sidebar+'<button aria-label="Change icon and color for '+name+'"></button><div role="textbox" aria-label="New chat in '+name+'" contenteditable="true"></div>';
+ const routes=[
+  [root,r=>r.fulfill({status:200,contentType:'text/html',body:sidebar})],
+  [home,r=>r.fulfill({status:200,contentType:'text/html',body:'<script>history.replaceState(null,"",'+JSON.stringify(landing)+')</script>'+markup})],
+  [landing,r=>r.fulfill({status:200,contentType:'text/html',body:markup})]
+ ];
+ let opens=0;
+ const wrapped={contexts:()=>[{pages:()=>context.pages(),newPage:async()=>{opens++;return context.newPage()}}]};
+ const prepared={page:null};let adopted;
+ try{
+  for(const [url,handler] of routes)await context.route(url,handler);
+  const project=await resolveProject(wrapped,{project:name},prepared);
+  assert.deepEqual(project,{id:pid,name});
+  assert.equal(opens,2);
+  const verified=prepared.page;assert.ok(verified&&!verified.isClosed());
+  const marker=crypto.randomUUID();
+  adopted=await getProjectChat(wrapped,project,null,true,marker,prepared);
+  assert.equal(adopted,verified);
+  assert.equal(opens,2);
+  assert.equal(prepared.page,null);
+  assert.equal(await adopted.evaluate(()=>window.name),'chatgpt-bridge-v07:'+marker);
+  assert.equal(await adopted.getByRole('textbox',{name:'New chat in '+name,exact:true}).count(),1);
+  assert.equal(await getProjectChat(wrapped,project,null,true,marker,prepared),adopted);
+  assert.equal(opens,2);
+ }finally{
+  await adopted?.close().catch(()=>{});await prepared.page?.close().catch(()=>{});
+  for(const [url,handler] of routes)await context.unroute(url,handler);
+ }
+});

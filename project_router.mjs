@@ -58,7 +58,7 @@ async function lock(key) {
  return fileLock(lockPath(key),'This project lane already has a bridge operation running; use status/read later');
 }
 async function tryRouteLock(key){return tryFileLock(lockPath(key));}
-async function inspectProject(browser,id) {
+async function inspectProject(browser,id,prepared=null) {
  if(!projectId(id))fail('Invalid project_id');
  const ctx=browser.contexts()[0];if(!ctx)fail('No authenticated browser context');
  const page=await ctx.newPage();
@@ -82,8 +82,11 @@ async function inspectProject(browser,id) {
       .slice('Change icon and color for '.length)));
   if(icons.length && (icons.length!==1||icons[0]!==name))
     fail('Project header and sidebar identity disagree');
+  // Transfer ownership of the already verified landing page only to a
+  // caller that can reuse it for the first message.
+  if(prepared)prepared.page=page;
   return {id,name};
- }finally{await page.close().catch(()=>{})}
+ }finally{if(prepared?.page!==page)await page.close().catch(()=>{})}
 }
 // Listing is a single authenticated sidebar snapshot, not a series of
 // project navigations. Each selected project is verified on use.
@@ -130,23 +133,23 @@ function selectProjectByName(rows,name){
  return matches.find(p=>p.id===ids[0]);
 }
 export {selectProjectByName};
-async function resolveProject(browser,args){
+async function resolveProject(browser,args,prepared=null){
  if(args.project_id && !projectId(args.project_id))fail('project_id must be a verified g-p-* ID');
  if(args.project && (typeof args.project!=='string'||!tidy(args.project)||args.project.length>120))
    fail('project must be a nonempty name up to 120 characters');
  if(!args.project&&!args.project_id)fail('Project mode requires project or project_id');
  if(args.project_id){
   const cache=await readJson(path.join(ROUTES,'projects.json'),{projects:[]});
-  const p=(!args.project&&(cache.projects||[]).find(x=>x.id===args.project_id))||await inspectProject(browser,args.project_id);
+  const p=(!args.project&&(cache.projects||[]).find(x=>x.id===args.project_id))||await inspectProject(browser,args.project_id,prepared);
   if(args.project&&fold(p.name)!==fold(args.project))fail('Project name does not match project_id');
   return p;
  }
  const selected=selectProjectByName(await freshProjectRows(browser),args.project);
- const verified=await inspectProject(browser,selected.id);
+ const verified=await inspectProject(browser,selected.id,prepared);
  if(fold(verified.name)!==fold(args.project))fail('Project name changed during discovery; retry explicitly');
  return verified;
 }
-async function getProjectChat(browser,project,conversationId,create=false,routeKeyValue='') {
+async function getProjectChat(browser,project,conversationId,create=false,routeKeyValue='',prepared=null) {
  const ctx=browser.contexts()[0];if(!ctx)fail('No browser context');
  if(conversationId) {
    const url=chatUrl(project.id,conversationId);
@@ -166,22 +169,24 @@ async function getProjectChat(browser,project,conversationId,create=false,routeK
  const existing=[];
  for(const p of ctx.pages()){
    if(p.isClosed()||!p.url().startsWith('https://chatgpt.com/'))continue;
-   if(await p.evaluate(()=>window.name).catch(()=>null)!==marker)continue;
    const url=new URL(p.url());
-   const landing=url.origin==='https://chatgpt.com' &&
+   const landing=url.origin==='https://chatgpt.com'&&!url.search&&!url.hash&&
      new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i').test(url.pathname);
-   // Recovery only: after a first send the same marked tab can now have
-   // a scoped conversation URL. Never reuse a completed chat for new sends.
-   if(landing||(!create&&chatIdFromPath(p.url(),project.id)))existing.push(p);
+   // Filter by verified URL before asking unrelated tabs for their marker.
+   // Recovery alone may inspect a scoped conversation after the first send.
+   if(!landing&&(create||!chatIdFromPath(p.url(),project.id)))continue;
+   if(await p.evaluate(()=>window.name).catch(()=>null)===marker)existing.push(p);
  }
  if(existing.length>1)fail('Duplicate pending tabs for project route');
  if(existing.length===1)return existing[0];
  if(!create)return null;
- const page=await ctx.newPage();
+ const reusable=prepared?.page&&!prepared.page.isClosed()?prepared.page:null;
+ const page=reusable||await ctx.newPage();
  try{
-   await page.goto(projectHome(project.id),{waitUntil:'domcontentloaded',timeout:25000});
+   if(!reusable)await page.goto(projectHome(project.id),{waitUntil:'domcontentloaded',timeout:25000});
    const verified=new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i');
-   await page.waitForURL(url=>url.origin==='https://chatgpt.com' && verified.test(url.pathname),{timeout:16000})
+   const valid=url=>url.origin==='https://chatgpt.com'&&!url.search&&!url.hash&&verified.test(url.pathname);
+   await page.waitForURL(valid,{timeout:16000})
      .catch(()=>fail('Project page inaccessible; no chat created'));
    // The Project landing page already has its own project-bound composer.
    // It is a textbox ("New chat in NAME"), not a clickable New chat button.
@@ -190,9 +195,11 @@ async function getProjectChat(browser,project,conversationId,create=false,routeK
    await editor.waitFor({state:'attached',timeout:15000});
    if(await page.getByRole('textbox',{name:label,exact:true}).count()!==1)
      fail('Project editor is missing or ambiguous');
+   if(!valid(new URL(page.url())))fail('Project page changed before marking; no chat created');
    await page.evaluate(value=>{window.name=value},marker);
+   if(prepared?.page===page)prepared.page=null; // ownership transferred to the route
    return page;
- }catch(e){await page.close().catch(()=>{});throw e}
+ }catch(e){if(prepared?.page===page)prepared.page=null;await page.close().catch(()=>{});throw e}
 }
 const canSend=s=>!s||!['preparing','sending','pending','uncertain'].includes(s.status);
 const hasPrepared=async p=>visibleAttachments(p);
@@ -396,11 +403,12 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
  assertRouteOwner(receipt?.lane||lane,ownerRoute);
  const b=await chromium.connectOverCDP(cdp,{timeout:12000});
  let release=null,releaseConversation=null;
+ const prepared={page:null};
  try{
   let project;
   if(receipt&&!args.project&&!args.project_id)
     project=await inspectProject(b,receipt.project_id);
-  else project=await resolveProject(b,args);
+  else project=await resolveProject(b,args,['ask','send','new_chat'].includes(action)?prepared:null);
   if(receipt&&receipt.project_id!==project.id)fail('request_id belongs to another Project');
   const effectiveLane=receipt?.lane||lane;
   assertRouteOwner(effectiveLane,ownerRoute);
@@ -454,7 +462,7 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
     record={...record,pending_marker:crypto.randomUUID()};
     await saveRoute(record);
   }
-  const page=await getProjectChat(b,project,record.conversation_id,fresh,record.pending_marker||key);
+  const page=await getProjectChat(b,project,record.conversation_id,fresh,record.pending_marker||key,prepared);
   record=await dispatch(page,{text:args.text||'',images:args.images||[],use_attached:!!args.use_attached},record,project);
   if(record.status!=='pending'||action==='send'){
    process.stdout.write(JSON.stringify(show(record,action,project))+'\n');return;
@@ -466,5 +474,5 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
    await sleep(2000);
   }while(true);
   process.stdout.write(JSON.stringify(show(record,action,project))+'\n');
- }finally{if(releaseConversation)await releaseConversation();if(release)await release();await b.close().catch(()=>{})}
+ }finally{if(prepared.page)await prepared.page.close().catch(()=>{});if(releaseConversation)await releaseConversation();if(release)await release();await b.close().catch(()=>{})}
 }
