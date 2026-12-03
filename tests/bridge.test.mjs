@@ -268,3 +268,16 @@ test('project name selection is exact, rejects ambiguous current labels, and ded
  assert.throws(()=>selectProjectByName(rows,'Examp'),/not found/);
  assert.throws(()=>selectProjectByName([...rows,{id:other,name:'EXAMPLE'}],'Example'),/Ambiguous/);
 });
+
+test('project listing uses a single fresh sidebar and does not navigate every cached project',async()=>{
+ const {discover,normalizeProjectRows}=await import('../project_router.mjs');
+ const other='g-p-'+'b'.repeat(32);
+ const rows=[{id:pid,name:'Example'},{id:pid,name:'Example'},{id:other,name:'Second'},{id:'bad',name:'Invalid'}];
+ let opened=0,closed=0,navigations=0;
+ const page={goto:async()=>{navigations++;},url:()=> 'https://chatgpt.com/',
+  locator:()=>({first:()=>({waitFor:async()=>{}}),evaluateAll:async()=>rows}),close:async()=>{closed++;}};
+ const browser={contexts:()=>[{newPage:async()=>{opened++;return page;}}]};
+ assert.deepEqual(await discover(browser),[{id:pid,name:'Example'},{id:other,name:'Second'}]);
+ assert.equal(opened,1);assert.equal(navigations,1);assert.equal(closed,1);
+ assert.throws(()=>normalizeProjectRows([{id:pid,name:'A'},{id:pid,name:'B'}]),/Conflicting labels/);
+});

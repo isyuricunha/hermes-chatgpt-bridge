@@ -114,3 +114,5 @@ state, and remove only the obsolete directory lock before resuming.
 Each active Project conversation is owned by one route. Use that route to
 continue it; create a new conversation for independent work. Archived request
 snapshots remain readable without changing the active conversation.
+
+Project listing reports the current authenticated sidebar snapshot in one browser navigation. It does not enumerate hidden Projects or return stale cached names. Use an explicit Project ID for a Project not currently listed; its page is verified before use.

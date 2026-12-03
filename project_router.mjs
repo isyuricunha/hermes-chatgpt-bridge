@@ -57,40 +57,6 @@ async function lock(key) {
  return fileLock(lockPath(key),'This project lane already has a bridge operation running; use status/read later');
 }
 async function tryRouteLock(key){return tryFileLock(lockPath(key));}
-async function candidateIds(browser) {
- const result=[];
- for(const ctx of browser.contexts()){
-  for(const p of ctx.pages()){
-   if(p.isClosed()||!p.url().startsWith('https://chatgpt.com/'))continue;
-   try{
-    const ids=await p.evaluate(()=>[
-      ...[...document.querySelectorAll('[data-app-action-sidebar-project-id]')].map(
-        a=>a.getAttribute('data-app-action-sidebar-project-id')),
-      ...[...document.querySelectorAll('a[href]')].map(a=>
-        (a.getAttribute('href')||'').match(/\/g\/(g-p-[a-f0-9]{32})(?:-[a-z0-9-]+)?(?:\/|$)/i)?.[1]||null)
-    ].filter(Boolean));
-    result.push(...ids);
-    const current=new URL(p.url()).pathname.match(/^\/g\/(g-p-[a-f0-9]{32})(?:-[a-z0-9-]+)?(?:\/|$)/i);
-    if(current)result.push(current[1]);
-   }catch{}
-  }
- }
- // Existing tabs can hold a stale sidebar snapshot after the user creates
- // Projects elsewhere. Read a newly loaded authenticated tab, UI-only.
- const context=browser.contexts()[0];
- if(context){
-  const page=await context.newPage();
-  try{
-   await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:25000});
-   await page.locator('button[aria-label="Add new project"]').first()
-     .waitFor({state:'attached',timeout:20000});
-   const current=await page.locator('[data-app-action-sidebar-project-id]').evaluateAll(nodes=>
-     nodes.map(n=>n.getAttribute('data-app-action-sidebar-project-id')).filter(Boolean));
-   result.push(...current);
-  }finally{await page.close().catch(()=>{})}
- }
- return unique(result).filter(projectId).slice(0,40);
-}
 async function inspectProject(browser,id) {
  if(!projectId(id))fail('Invalid project_id');
  const ctx=browser.contexts()[0];if(!ctx)fail('No authenticated browser context');
@@ -118,20 +84,25 @@ async function inspectProject(browser,id) {
   return {id,name};
  }finally{await page.close().catch(()=>{})}
 }
-async function discover(browser) {
- const saved=await readJson(path.join(ROUTES,'projects.json'),{projects:[]});
- const ids=unique([...(saved.projects||[]).map(p=>p.id),...await candidateIds(browser)]).filter(projectId).slice(0,24);
- const confirmed=[...(saved.projects||[])].filter(p=>projectId(p.id)&&typeof p.name==='string'&&tidy(p.name));
- for(const id of ids) {
-   try {
-     const actual=await inspectProject(browser,id);
-     const index=confirmed.findIndex(p=>p.id===id);
-     if(index>=0)confirmed[index]=actual; else confirmed.push(actual);
-   }catch{} // Retain previously UI-verified cache when a transient page load fails.
- }
- await atomic(path.join(ROUTES,'projects.json'),{projects:confirmed,updated_at:now()});
- return confirmed;
+// Listing is a single authenticated sidebar snapshot, not a series of
+// project navigations. Each selected project is verified on use.
+async function discover(browser){
+ const projects=normalizeProjectRows(await freshProjectRows(browser));
+ await atomic(path.join(ROUTES,'projects.json'),{projects,updated_at:now()});
+ return projects;
 }
+function normalizeProjectRows(rows){
+ const byId=new Map();
+ for(const row of rows){
+  if(!projectId(row?.id)||typeof row.name!=='string'||!tidy(row.name))continue;
+  const name=tidy(row.name);
+  if(byId.has(row.id)&&byId.get(row.id)!==name)
+    fail('Conflicting labels for the same Project ID; retry discovery');
+  byId.set(row.id,name);
+ }
+ return [...byId].map(([id,name])=>({id,name}));
+}
+export {normalizeProjectRows};
 async function freshProjectRows(browser){
  const context=browser.contexts()[0];
  if(!context)fail('No authenticated browser context');
@@ -140,11 +111,14 @@ async function freshProjectRows(browser){
   await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:25000});
   if(new URL(page.url()).origin!=='https://chatgpt.com')fail('Project discovery redirected outside ChatGPT');
   await page.locator('button[aria-label="Add new project"]').first().waitFor({state:'attached',timeout:20000});
+  // The add button can mount before its project rows.
+  await page.locator('[data-app-action-sidebar-project-id]').first()
+    .waitFor({state:'attached',timeout:6000}).catch(()=>{});
   const rows=await page.locator('[data-app-action-sidebar-project-id]').evaluateAll(nodes=>nodes.map(node=>({
     id:node.getAttribute('data-app-action-sidebar-project-id'),
     name:node.getAttribute('data-app-action-sidebar-project-label')
   })));
-  return rows.filter(row=>projectId(row.id)&&typeof row.name==='string'&&tidy(row.name));
+  return normalizeProjectRows(rows);
  }finally{await page.close().catch(()=>{})}
 }
 function selectProjectByName(rows,name){
@@ -389,7 +363,7 @@ async function loadRouteRecord({key,project,lane,requestId}){
    fail('Historical request has unresolved status; inspect its conversation without resending');
  return {record:historic,archived:true};
 }
-export {routeKey,chatIdFromPath,resolveProject,discover,inspectProject,getProjectChat,candidateIds,lock,saveRoute,readJson,routePath,detachedRecovery,loadRouteRecord};
+export {routeKey,chatIdFromPath,resolveProject,discover,inspectProject,getProjectChat,lock,saveRoute,readJson,routePath,detachedRecovery,loadRouteRecord};
 function assertRouteOwner(lane,ownerRoute){
  if(/^hermes-[a-f0-9]{32}$/i.test(fold(lane)) && fold(lane)!==ownerRoute)
    fail('Session-owned route requires its verified Hermes session binding');
