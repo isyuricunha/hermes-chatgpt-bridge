@@ -359,7 +359,12 @@ async function loadRouteRecord({key,project,lane,requestId}){
  return {record:historic,archived:true};
 }
 export {routeKey,chatIdFromPath,resolveProject,discover,inspectProject,getProjectChat,candidateIds,lock,saveRoute,readJson,routePath,detachedRecovery,loadRouteRecord};
-export async function runRouted({action,args,cdp}) {
+function assertRouteOwner(lane,ownerRoute){
+ if(/^hermes-[a-f0-9]{32}$/i.test(fold(lane)) && fold(lane)!==ownerRoute)
+   fail('Session-owned route requires its verified Hermes session binding');
+}
+export {assertRouteOwner};
+export async function runRouted({action,args,cdp,ownerRoute=null}) {
  const info={...args};
  if(action==='list_projects'){
   const b=await chromium.connectOverCDP(cdp,{timeout:12000});
@@ -374,6 +379,7 @@ export async function runRouted({action,args,cdp}) {
  const lane=tidy(args.route||'main');
  const receipt=args.request_id?await lookupReceipt(args.request_id):null;
  if(args.request_id && !receipt)fail('Unknown routed request_id');
+ assertRouteOwner(receipt?.lane||lane,ownerRoute);
  const b=await chromium.connectOverCDP(cdp,{timeout:12000});
  let release=null;
  try{
@@ -383,6 +389,7 @@ export async function runRouted({action,args,cdp}) {
   else project=await resolveProject(b,args);
   if(receipt&&receipt.project_id!==project.id)fail('request_id belongs to another Project');
   const effectiveLane=receipt?.lane||lane;
+  assertRouteOwner(effectiveLane,ownerRoute);
   if(receipt && args.route && fold(args.route)!==fold(receipt.lane))fail('request_id belongs to another route');
   const key=routeKey(project.id,effectiveLane);
   if(receipt && key!==receipt.route_key)fail('Receipt routing mismatch');

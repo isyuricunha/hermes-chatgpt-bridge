@@ -172,3 +172,13 @@ test('fresh conversations do not recover tabs carrying older marker generations'
  assert.equal(await getProjectChat(browser,{id:pid,name:'Example'},null,false,current),null);
  assert.equal(await getProjectChat(browser,{id:pid,name:'Example'},null,false,previous),page);
 });
+
+test('session-owned routes cannot be entered by explicit legacy lane parameters',async()=>{
+ const {assertRouteOwner}=await import('../project_router.mjs');
+ const owner='hermes-'+'a'.repeat(32),other='hermes-'+'b'.repeat(32);
+ assert.doesNotThrow(()=>assertRouteOwner('ordinary-route',null));
+ assert.doesNotThrow(()=>assertRouteOwner(owner,owner));
+ assert.throws(()=>assertRouteOwner(owner,null),/verified Hermes session/);
+ assert.throws(()=>assertRouteOwner(other,owner),/verified Hermes session/);
+ assert.throws(()=>assertRouteOwner(owner.toUpperCase(),null),/verified Hermes session/);
+});

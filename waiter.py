@@ -173,7 +173,7 @@ def read_consumed(result):
         if j and j.get("status")=="watching":
             j["status"]="consumed";write(p,j)
 
-def read_remote(req):
+def read_remote(req,sid):
     cfg=read(DATA/"settings.json",None)
     if cfg is None and BASE == Path.home()/".hermes":cfg=read(Path(__file__).resolve().parent/"settings.json",{})
     if cfg is None:cfg={}
@@ -183,6 +183,7 @@ def read_remote(req):
     if not cdp:raise RuntimeError("CDP not configured")
     env={"HOME":str(Path.home()),"PATH":os.environ.get("PATH","/usr/bin:/bin"),
          "HERMES_HOME":str(BASE),"HERMES_CHATGPT_DATA_DIR":str(DATA),
+         "HERMES_CHATGPT_SESSION_ID":sid,
          "BROWSER_CDP_URL":cdp,"CHATGPT_CONVERSATION_URL":cfg.get("conversation_url","")}
     for name in ("NO_PROXY","no_proxy","HTTP_PROXY","HTTPS_PROXY"):
         if name in os.environ:env[name]=os.environ[name]
@@ -196,7 +197,7 @@ def read_remote(req):
 
 def run_once(reader=None,sender=None,now=None):
     if not permitted():return 0
-    read_fn=reader or read_remote
+    read_fn=reader
     send_fn=sender or (lambda key,msg:CTX.inject_message(msg,role="tool",session_key=key))
     count=0
     for f in sorted((ROOT/"jobs").glob("*.json")):
@@ -215,7 +216,7 @@ def run_once(reader=None,sender=None,now=None):
                 r.get("project_id")!=j["project_id"] or session_key(j["sid"])!=key):
                 j.update(status="cancelled",cancel_reason="Routing changed");write(f,j);continue
         try:
-            answer=read_fn(req)
+            answer=read_fn(req) if read_fn else read_remote(req,j["sid"])
             if answer.get("request_id")!=req or answer.get("project_id")!=j["project_id"]:
                 raise RuntimeError("Receipt mismatch in response")
             status=answer.get("status")

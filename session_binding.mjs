@@ -103,10 +103,10 @@ export async function runSessionBound({action,args,cdp,sessionId}) {
     const receipt=await readJson(path.join(dataDir,'routes-v07','receipts',args.request_id+'.json'),null);
     if(!receipt||receipt.lane!==selected.route)
       fail('Request ID does not belong to this Hermes session binding');
-    return await runRouted({action,args:{request_id:args.request_id},cdp});
+    return await runRouted({action,args:{request_id:args.request_id},cdp,ownerRoute:selected.route});
   }
   // The route is owned by this Hermes session. Model-visible args cannot override it.
   return await runRouted({action,args:{...args,project_id:selected.project_id,route:selected.route,
-       project:undefined},cdp});
+       project:undefined},cdp,ownerRoute:selected.route});
  }finally{if(release)await release()}
 }
