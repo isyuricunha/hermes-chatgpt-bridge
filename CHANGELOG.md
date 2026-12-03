@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.1.5 (2026-12-03)
+
+### Bug Fixes
+
+- **recovery**: Exclude verified expansion controls from long-message digests
+  ([`5d66288`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/5d662884f3d5b99d6841a3cc03bd2a0b91d05c1d))
+
+
 ## v1.1.4 (2026-12-03)
 
 ### Bug Fixes

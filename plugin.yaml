@@ -1,5 +1,5 @@
 name: chatgpt-bridge
-version: "1.1.4"
+version: "1.1.5"
 description: "Hermes ChatGPT bridge with verified Project routing, isolated parallel task lanes, images, and conservative receipt recovery."
 author: "Ella Mizuki"
 provides_tools:
