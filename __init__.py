@@ -204,7 +204,7 @@ def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
         p=subprocess.run([node,str(ENGINE),"status" if action=="watch" else action],
                          env=env,cwd=str(ROOT),input=json.dumps(values,ensure_ascii=False),
                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                         text=True,timeout=(260 if action=="ask" else 125) if (values.get("project") or values.get("project_id") or session_id) else (205 if action=="ask" else 80),check=False)
+                         text=True,timeout=(260 if action=="ask" else 125) if (values.get("project") or values.get("project_id") or values.get("route") or values.get("request_id") or action=="list_projects" or session_id) else (205 if action=="ask" else 80),check=False)
     except subprocess.TimeoutExpired:
         return _error("Bridge execution exceeded tool timeout; use read/status, never blindly resend")
     except (OSError,ValueError) as e:

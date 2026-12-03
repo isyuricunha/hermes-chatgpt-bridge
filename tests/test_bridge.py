@@ -64,6 +64,10 @@ class BridgeTests(unittest.TestCase):
             args, kwargs = run.call_args
             self.assertNotIn(secret, " ".join(args[0]))
             self.assertEqual(json.loads(kwargs["input"])["text"],secret)
+            bridge.handle({"action":"list_projects"})
+            self.assertEqual(run.call_args.kwargs["timeout"],125)
+            bridge.handle({"action":"read","request_id":"12345678-1234-4321-8123-123456789abc"})
+            self.assertEqual(run.call_args.kwargs["timeout"],125)
     def test_watcher_permission_defaults_to_disabled(self):
         with patch.object(waiter,"_config_scalar",return_value=None):
             self.assertFalse(waiter.permitted())

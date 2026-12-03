@@ -662,6 +662,9 @@ async function main({action,args}) {
       !!(args.project||args.project_id)&&!args.route;
     if(['bind_project','unbind_project'].includes(action)||bound||initial)
       return await runSessionBound({action,args,cdp,sessionId});
+    if(args.request_id && !args.project && !args.project_id && !args.route &&
+       validId(args.request_id) && await fs.stat(path.join(STORE,'routes-v07','receipts',args.request_id+'.json')).then(()=>true).catch(()=>false))
+      fail('Bind the owning Project/session or supply an explicit authorized route before reading a routed receipt');
   } else if(['bind_project','unbind_project'].includes(action))
     fail('Hermes session context required to persist a Project binding');
   // Project routing is independent of the legacy active conversation.
@@ -831,7 +834,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   // Keep legacy operation budgets unchanged.
   const projectRun=!!(process.env.HERMES_CHATGPT_SESSION_ID || args.project || args.project_id || args.route || args.request_id || action==='list_projects');
   const limitMs=action==='ask'?(projectRun?245000:190000):
-    (action==='read'||action==='status')?(projectRun?90000:45000): (projectRun?110000:74000);
+    (action==='read'||action==='status')?(projectRun?110000:45000): (projectRun?110000:74000);
   const watchdog=setTimeout(()=>{
     // Kernel-owned locks are released automatically on exit.
     emit({success:false,status:'error',error:'Browser operation timed out; check status before trying to send again'});
