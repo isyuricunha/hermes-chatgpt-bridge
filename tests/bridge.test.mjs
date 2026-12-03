@@ -108,3 +108,16 @@ test('state root follows named profiles and rejects conflicting legacy roots',as
  await fs.mkdir(path.join(a,'plugin-data','chatgpt-bridge'),{recursive:true});
  assert.notEqual(resolve(a).status,0);
 });
+
+test('kernel locks survive independent contenders and release on process death',async()=>{
+ const {tryFileLock}=await import('../file_lock.mjs');
+ const file=path.join(tmp,'kernel-lock');
+ const release=await tryFileLock(file);
+ assert.ok(release);
+ assert.equal(await tryFileLock(file),null);
+ await release();
+ const again=await tryFileLock(file);
+ assert.ok(again);await again();
+ await fs.mkdir(file);
+ await assert.rejects(tryFileLock(file),/Legacy directory lock/);
+});

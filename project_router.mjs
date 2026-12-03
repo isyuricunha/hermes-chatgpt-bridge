@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {dataDir} from './state_path.mjs';
+import {fileLock,tryFileLock} from './file_lock.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {chatSnapshot,responseStatus,recoverUncertain,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
@@ -56,44 +57,12 @@ async function saveRoute(state){
     conversation_id:state.conversation_id||null,status:state.status,checked_at:state.checkedAt});
  }
 }
-async function clearDeadLock(key) {
- const dir=path.join(ROUTES,'locks',key);
- const stat=await fs.stat(dir).catch(e=>e.code==='ENOENT'?null:Promise.reject(e));
- if(!stat)return false;
- if(Date.now()-stat.mtimeMs<5*60*1000)return false;
- const owner=await readJson(path.join(dir,'owner'),null);
- const pid=owner?.pid;
- if(Number.isSafeInteger(pid)&&pid>1) {
-   try {process.kill(pid,0);return false}
-   catch(e) {if(e.code!=='ESRCH')return false}
- }
- // A dead process can leave an uncertain send. Reclaim only the mutex,
- // never the request; its uncertain state still forbids blind resends.
- await fs.rm(dir,{recursive:true,force:true});
- return true;
-}
-async function isBusy(key){
- await clearDeadLock(key);
- return await fs.stat(path.join(ROUTES,'locks',key)).then(()=>true).catch(e=>{
-   if(e.code==='ENOENT')return false;throw e});
-}
+const lockPath=key=>path.join(ROUTES,'locks',key);
 async function lock(key) {
- const dir=path.join(ROUTES,'locks',key);
- await fs.mkdir(path.dirname(dir),{recursive:true,mode:0o700});
- await clearDeadLock(key);
- const owner={nonce:crypto.randomUUID(),pid:process.pid};
- try{
-   await fs.mkdir(dir,{mode:0o700});
-   await fs.writeFile(path.join(dir,'owner'),JSON.stringify(owner),{mode:0o600});
- }catch(e) {
-   if(e.code==='EEXIST')fail('This project lane already has a bridge operation running; use status/read later');
-   throw e
- }
- return async()=>{
-   const actual=await readJson(path.join(dir,'owner'),null).catch(()=>null);
-   if(actual?.nonce===owner.nonce)await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
- };
+ return fileLock(lockPath(key),'This project lane already has a bridge operation running; use status/read later');
 }
+async function tryRouteLock(key){return tryFileLock(lockPath(key));}
+async function isBusy(key){const release=await tryRouteLock(key);if(!release)return true;await release();return false;}
 async function candidateIds(browser) {
  const result=[];
  for(const ctx of browser.contexts()){

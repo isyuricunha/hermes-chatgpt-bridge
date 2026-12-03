@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import {dataDir} from './state_path.mjs';
+import {fileLock} from './file_lock.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
@@ -34,22 +35,8 @@ async function saveBinding(sessionId,value){
  await fs.rename(temp,file);
 }
 async function mutex(sessionId) {
- const dir=path.join(ROOT,'locks',hash(sessionId));
- await fs.mkdir(path.dirname(dir),{recursive:true,mode:0o700});
- let stat=await fs.stat(dir).catch(e=>e.code==='ENOENT'?null:Promise.reject(e));
- if(stat&&Date.now()-stat.mtimeMs>5*60*1000){
-  const owner=await readJson(path.join(dir,'owner'),null);
-  if(owner&&Number.isSafeInteger(owner.pid)){
-   try{process.kill(owner.pid,0)}catch(e){if(e.code==='ESRCH')await fs.rm(dir,{recursive:true,force:true})}
-  }
- }
- const info={pid:process.pid,nonce:crypto.randomUUID()};
- try{
-  await fs.mkdir(dir,{mode:0o700});
-  await fs.writeFile(path.join(dir,'owner'),JSON.stringify(info),{mode:0o600});
- }catch(e){if(e.code==='EEXIST')fail('Another operation is changing or using this Hermes session binding');throw e}
- return async()=>{const actual=await readJson(path.join(dir,'owner'),null);
-  if(actual?.nonce===info.nonce)await fs.rm(dir,{recursive:true,force:true})};
+ return fileLock(path.join(ROOT,'locks',hash(sessionId)),
+  'Another operation is changing or using this Hermes session binding');
 }
 function noUnresolved(state){
  return !state||!['preparing','sending','pending','uncertain'].includes(state.status)

@@ -12,7 +12,7 @@ Project-aware browser collaboration for [Hermes Agent](https://hermes-agent.nous
 
 ## Requirements
 
-- Linux/POSIX (the watcher uses file locks via `fcntl`), Python 3.10+, Node.js 22+ and npm.
+- Linux with util-linux `flock`, Python 3.10+, Node.js 22+ and npm.
 - Hermes Agent with plugin registration and gateway injection APIs; tested against the installed Hermes runtime only when explicitly noted.
 - An already authenticated Chromium browser accessible through `browser.cdp_url`. Secure this privileged endpoint; never expose it publicly.
 - The plugin ships no browser credentials, conversations, cookies or deployment-specific configuration.
@@ -94,3 +94,12 @@ See [behavior and recovery](docs/history.md) for operational details.
 - [Hermes plugins](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins)
 - [Hermes plugin installation](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins)
 - [Playwright connectOverCDP](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp)
+
+### Lock recovery
+
+Current versions use kernel-owned file locks; process termination releases the
+lock automatically. Persistent `*.flock` files are not active locks and must not
+be deleted while any bridge process can use them. A leftover directory lock
+from an older version is deliberately rejected. Stop bridge activity, verify
+that its former owner is no longer running, preserve the existing request
+state, and remove only the obsolete directory lock before resuming.

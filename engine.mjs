@@ -13,6 +13,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {dataDir} from './state_path.mjs';
+import {fileLock,tryFileLock} from './file_lock.mjs';
 
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const fail = msg => { throw new Error(msg); };
@@ -142,19 +143,7 @@ async function load() {
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
 async function acquireLock() {
-  await fs.mkdir(STORE,{recursive:true,mode:0o700});
-  const p = path.join(STORE, 'lock');
-  try { await fs.mkdir(p, {mode:0o700}); }
-  catch(e) {
-    if(e.code !== 'EEXIST') throw e;
-    const st = await fs.stat(p);
-    // Dead process lock may be recovered, but NEVER automatically resend a message.
-    if (Date.now() - st.mtimeMs > 10*60*1000) {
-      await fs.rm(p,{recursive:true,force:true});
-      await fs.mkdir(p,{mode:0o700});
-    } else fail('Another chatgpt_chat operation is running; retry read/status after it finishes');
-  }
-  return async()=>await fs.rm(p,{recursive:true,force:true});
+  return fileLock(path.join(STORE,'lock'),'Another chatgpt_chat operation is running; retry read/status after it finishes');
 }
 async function imagePayloads(files) {
   if (!Array.isArray(files) || files.length > 20 || files.some(x=>typeof x !== 'string')) fail('images must be a list of up to 20 absolute paths');
@@ -699,19 +688,19 @@ async function main({action,args}) {
     if(args.use_attached!==undefined && typeof args.use_attached!=='boolean') fail('use_attached must be a boolean');
     if(action==='new_chat' && args.use_attached) fail('new_chat cannot reuse another conversation composer');
   }
-  // Preserve nonblocking read/status while ask owns the browser lock.
+  // Nonblocking reads never initialize or mutate state while a writer owns it.
+  let release;
   if(action==='read'||action==='status') {
-    const active=await activeState(defaultUrl);
-    const current=await loadForActive(active);
-    if(args.request_id && (!validId(args.request_id)||current?.request_id!==args.request_id))
-      fail('Unknown request ID for the selected conversation');
-    try {
-      await fs.stat(path.join(STORE,'lock'));
-      emit({...visible(current,action),...activeInfo(active),success:true,note:'Another bridge operation is running; showing the last committed result'});
+    release=await tryFileLock(path.join(STORE,'lock'));
+    if(!release){
+      const active=JSON.parse(await fs.readFile(activeFile,'utf8'));
+      const current=await loadForActive(active);
+      if(args.request_id && (!validId(args.request_id)||current?.request_id!==args.request_id))
+        fail('Unknown request ID for the selected conversation');
+      emit({...visible(current,action),...activeInfo(active),success:!['failed','uncertain'].includes(current?.status),note:'Another bridge operation is running; showing the last committed result'});
       return;
-    }catch(e){if(e.code!=='ENOENT')throw e;}
-  }
-  const release=await acquireLock();
+    }
+  }else release=await acquireLock();
   let browser;
   try {
     let active=await activeState(defaultUrl);
@@ -848,11 +837,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const projectRun=!!(process.env.HERMES_CHATGPT_SESSION_ID || args.project || args.project_id || args.route || args.request_id || action==='list_projects');
   const limitMs=action==='ask'?(projectRun?245000:190000):
     (action==='read'||action==='status')?(projectRun?90000:45000): (projectRun?110000:74000);
-  const watchdog=setTimeout(async()=>{
-    try { await Promise.race([
-      fs.rm(path.join(STORE,'lock'),{recursive:true,force:true}),
-      sleep(1200)
-    ]); } catch {}
+  const watchdog=setTimeout(()=>{
+    // Kernel-owned locks are released automatically on exit.
     emit({success:false,status:'error',error:'Browser operation timed out; check status before trying to send again'});
     process.exit(124);
   },limitMs);
