@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.1.4 (2026-12-03)
+
+### Bug Fixes
+
+- **browser**: Wait for editable composer hydration before routed dispatch
+  ([`c8ea4c6`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/c8ea4c691adfe1f54bb22d3077b79d2d0d70ae48))
+
+
 ## v1.1.3 (2026-12-03)
 
 ### Bug Fixes
