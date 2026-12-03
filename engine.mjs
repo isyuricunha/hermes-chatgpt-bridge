@@ -244,6 +244,28 @@ async function chatSnapshot(page, request=null) {
   } : null;
   return await page.evaluate(target => {
     const norm=s=>String(s||'').replace(/\s+/g,' ').trim();
+    // Long user messages include a UI-only Show more/less button in their
+    // outer wrapper. Remove its rendered suffix only when the unique message
+    // body and a separate, visible control prove that it is not authored text.
+    const authoredUserText=user=>{
+      const raw=(user?.innerText||'').trim();
+      if(!user)return raw;
+      const bodies=user.querySelectorAll('[data-user-message-bubble] [data-search-result-target]');
+      if(bodies.length!==1)return raw;
+      const body=bodies[0];
+      const controls=[...user.querySelectorAll('[data-user-message-bubble] button')].filter(button=>
+        !body.contains(button) && button.getClientRects().length>0 &&
+        /^(show more|show less|mostrar mais|mostrar menos)$/i.test((button.innerText||'').trim()));
+      if(controls.length!==1)return raw;
+      const label=controls[0].innerText.trim();
+      if(!raw.endsWith(label))return raw;
+      const before=raw.slice(0,-label.length);
+      if(!/\s$/.test(before))return raw;
+      const text=before.trimEnd(),authored=(body.innerText||'').trim();
+      if(!authored || !norm(text).endsWith(norm(authored)))return raw;
+      return text;
+    };
+
     const matchesUser=(raw,prefix,files)=>{
       const text=norm(raw),needle=norm(prefix);
       if(!needle)return false;
@@ -279,7 +301,7 @@ async function chatSnapshot(page, request=null) {
           const candidates=baseline>=0?turns.slice(baseline+1):turns;
           const found=candidates.filter(t=>{
             const user=t.querySelector('[class~="group/user-message"]');
-            const body=norm(user?.innerText||'');
+            const body=norm(authoredUserText(user));
             return body && matchesUser(body,prefix,target.expectedNames);
           });
           turn=found.length===1?found[0]:null;
@@ -304,7 +326,7 @@ async function chatSnapshot(page, request=null) {
       const stop=!!document.querySelector('button[aria-label="Stop"],button[aria-label="Stop generating"],button[aria-label="Parar de gerar"],button[data-testid="stop-button"]');
       return {mode:'turns',lastTurnKey:key(turn),latestTurnKey:key(latest),
         targetMissing:false,lastHasUser:!!user,
-        lastUserText:(user?.innerText||'').trim(),lastAssistant:body?{text:body}:null,
+        lastUserText:authoredUserText(user),lastAssistant:body?{text:body}:null,
         lastTurnState:lifecycle,
         hasMore:[...turn.querySelectorAll('button')].some(btn=>
           /^(show more|mostrar mais)$/i.test((btn.innerText||btn.getAttribute('aria-label')||'').trim()) && !btn.disabled),

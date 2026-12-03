@@ -141,3 +141,33 @@ test('real Chromium verifies the full content of a long Unicode multiline messag
   assert.equal((await page.evaluate(()=>window.sent)).length,1);
  }finally{await page.close();}
 });
+
+test('real Chromium excludes a separate long-message expansion control from the exact digest',async()=>{
+ const page=await fixture();
+ try{
+  const text=Array.from({length:300},(_,i)=>String(i).padStart(3,'0')+' | registro sintético de validação | '+'0123456789abcdef'.repeat(3)).join('\n')+'\nShow less';
+  await page.locator('#history').evaluate((el,text)=>{
+   const turn=document.createElement('section');turn.setAttribute('data-turn-key','target');
+   const user=document.createElement('div');user.className='group/user-message';
+   const bubble=document.createElement('div');bubble.setAttribute('data-user-message-bubble','');
+   const body=document.createElement('div');body.setAttribute('data-search-result-target','');body.style.whiteSpace='pre-wrap';body.textContent=text;
+   const toggle=document.createElement('button');toggle.textContent='Show less';
+   bubble.append(body,toggle);user.append(bubble);
+   const assistant=document.createElement('div');assistant.setAttribute('data-chatgpt-selection-message-id','a');assistant.textContent='Correct response';
+   turn.append(user,assistant);el.append(turn);
+  },text);
+  const normalized=text.replace(/\s+/g,' ').trim();
+  const state={status:'pending',baselineTurnKey:'before',expectedTextPreview:normalized.slice(0,128),expectedTextDigest:crypto.createHash('sha256').update(normalized).digest('hex'),expectedNames:[],lastSeenText:'Correct response',stableSince:Date.now()-6000};
+  const result=await responseStatus(page,state,'read');
+  assert.equal(result.status,'completed');assert.equal(result.response,'Correct response');
+  // A changed body cannot be accepted merely because its prefix and toggle match.
+  await page.locator('[data-search-result-target]').evaluate(el=>{el.textContent+=' unauthorized';});
+  const mismatch=await responseStatus(page,state,'read');
+  assert.equal(mismatch.status,'uncertain');
+  // Do not strip a literal "Show less" when it is part of the user message.
+  await page.locator('[data-search-result-target]').evaluate((el,text)=>{el.textContent=text;},text);
+  await page.locator('[data-user-message-bubble] button').evaluate(b=>b.remove());
+  const literal=await responseStatus(page,state,'read');
+  assert.equal(literal.status,'completed');
+ }finally{await page.close();}
+});
