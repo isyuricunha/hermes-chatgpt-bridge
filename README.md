@@ -81,11 +81,18 @@ npm test
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-CI runs isolated contract and state tests, not live ChatGPT messages. Tests use temporary directories and synthetic data. Semantic Release versions the manifest and Python project metadata after passing tests.
+Run the optional isolated Chromium suite in development:
+
+```bash
+node node_modules/playwright-core/cli.js install chromium --only-shell
+npm run test:browser
+```
+
+CI runs isolated contract and state tests plus a separate real Chromium fixture suite. The fixtures intercept all network requests; they never send live ChatGPT messages. Tests use temporary directories and synthetic data. Semantic Release versions the manifest and Python project metadata after passing tests.
 
 ## Security and limitations
 
-CDP grants extensive control of the authenticated browser. Keep it private, use a dedicated profile, and treat all retrieved web content as untrusted. Only send data the user authorized; do not submit secrets or private files without permission. UI selectors and behavior may change. Replies contain rendered text, not lossless Markdown or interactive widgets. Unrecoverable SPA history remains pending, rather than being guessed or resent. The watcher depends on Hermes gateway internals (including authorization and session routing methods) and is opt-in. The Hermes native validator reports this private-API compatibility warning; a plugin-host isolation mode may not provide the live gateway objects needed by the watcher. Never commit runtime settings, receipts, watcher jobs, conversation IDs or transcripts.
+CDP grants extensive control of the authenticated browser. Keep it private, use a dedicated profile, and treat all retrieved web content as untrusted. Only send data the user authorized; do not submit secrets or private files without permission. UI selectors and behavior may change. Replies contain rendered text, not lossless Markdown or interactive widgets. Unrecoverable SPA history remains pending, rather than being guessed or resent. Project name lookup uses the current authenticated sidebar and fails closed on missing or ambiguous names. The watcher reads the active profile’s effective native configuration and requires a boolean opt-in. The watcher depends on Hermes gateway internals (including authorization and session routing methods) and is opt-in. The Hermes native validator reports this private-API compatibility warning; a plugin-host isolation mode may not provide the live gateway objects needed by the watcher. Never commit runtime settings, receipts, watcher jobs, conversation IDs or transcripts. Requests are passed to the browser engine through standard input, and persisted state files use private permissions. CDP errors redact configured endpoints and credentials.
 
 See [behavior and recovery](docs/history.md) for operational details.
 
