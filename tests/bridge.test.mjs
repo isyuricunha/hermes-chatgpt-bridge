@@ -209,3 +209,16 @@ test('send refuses a foreign draft introduced while dispatch intent is persisted
  await assert.rejects(typeAndSend(page,'approved',async()=>{text='unrelated';}),/Composer changed while dispatch/);
  assert.equal(clicks,0);
 });
+
+test('kernel locks are released when their owning process is killed',async()=>{
+ const {tryFileLock}=await import('../file_lock.mjs');
+ const file=path.join(tmp,'crash-lock');
+ const program='import {tryFileLock} from "./file_lock.mjs"; const release=await tryFileLock(process.argv[1]); if(!release)process.exit(75); process.kill(process.pid,"SIGKILL");';
+ const run=()=>spawnSync(process.execPath,['--input-type=module','-e',program,file],{
+  cwd:new URL('..',import.meta.url),encoding:'utf8',timeout:10000});
+ const held=await tryFileLock(file);
+ assert.equal(run().status,75);
+ await held();
+ assert.equal(run().signal,'SIGKILL');
+ const afterDeath=await tryFileLock(file);assert.ok(afterDeath);await afterDeath();
+});
