@@ -153,3 +153,13 @@ test('response identification requires complete text digest, not a matching pref
  assert.equal(verifiedSubmission(state,{mode:'turns',lastHasUser:true,lastTurnKey:'new-key',lastUserText:text}),true);
  assert.equal(verifiedSubmission({...state,expectedTextDigest:null,activeTurnKey:null},{mode:'turns',lastHasUser:true,lastTurnKey:'new-key'}),false);
 });
+
+test('first-send recovery finds the marked Project chat without reusing it for creation',async()=>{
+ const {getProjectChat}=await import('../project_router.mjs');
+ const route='example',marker='chatgpt-bridge-v07:'+route;
+ const p={isClosed:()=>false,url:()=>('https://chatgpt.com/g/'+pid+'/c/'+cid),evaluate:async()=>marker};
+ const b={contexts:()=>[{pages:()=>[p],newPage:async()=>{throw Error('new page')}}]};
+ assert.equal(await getProjectChat(b,{id:pid,name:'Example'},null,false,route),p);
+ await assert.rejects(getProjectChat(b,{id:pid,name:'Example'},null,true,route),/new page/);
+ assert.equal(await getProjectChat(b,{id:'g-p-'+'b'.repeat(32),name:'Other'},null,false,route),null);
+});

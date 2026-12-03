@@ -105,7 +105,7 @@ async function inspectProject(browser,id) {
   // Valid Projects redirect to /g/<id>-<slug>/project. Invalid IDs may
   // render a generic "GPT not found" while displaying a stale sidebar name.
   const verified=new RegExp('^/g/'+id+'(?:-[a-z0-9-]+)?/project/?$','i');
-  await page.waitForURL(url=>verified.test(url.pathname),{timeout:16000})
+  await page.waitForURL(url=>url.origin==='https://chatgpt.com' && verified.test(url.pathname),{timeout:16000})
     .catch(()=>fail('Project page inaccessible or project_id does not exist'));
   // Multiple Projects expose multiple sidebar action buttons. They are NOT
   // the opened Project toolbar: identify the exact sidebar row by stable ID.
@@ -178,9 +178,13 @@ async function getProjectChat(browser,project,conversationId,create=false,routeK
  const existing=[];
  for(const p of ctx.pages()){
    if(p.isClosed()||!p.url().startsWith('https://chatgpt.com/'))continue;
-   if(await p.evaluate(()=>window.name).catch(()=>null)===marker &&
-      new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i').test(new URL(p.url()).pathname))
-      existing.push(p);
+   if(await p.evaluate(()=>window.name).catch(()=>null)!==marker)continue;
+   const url=new URL(p.url());
+   const landing=url.origin==='https://chatgpt.com' &&
+     new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i').test(url.pathname);
+   // Recovery only: after a first send the same marked tab can now have
+   // a scoped conversation URL. Never reuse a completed chat for new sends.
+   if(landing||(!create&&chatIdFromPath(p.url(),project.id)))existing.push(p);
  }
  if(existing.length>1)fail('Duplicate pending tabs for project route');
  if(existing.length===1)return existing[0];
@@ -189,7 +193,7 @@ async function getProjectChat(browser,project,conversationId,create=false,routeK
  try{
    await page.goto(projectHome(project.id),{waitUntil:'domcontentloaded',timeout:25000});
    const verified=new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i');
-   await page.waitForURL(url=>verified.test(url.pathname),{timeout:16000})
+   await page.waitForURL(url=>url.origin==='https://chatgpt.com' && verified.test(url.pathname),{timeout:16000})
      .catch(()=>fail('Project page inaccessible; no chat created'));
    // The Project landing page already has its own project-bound composer.
    // It is a textbox ("New chat in NAME"), not a clickable New chat button.
