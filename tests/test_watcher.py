@@ -94,3 +94,13 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.assertEqual(w.run_once(reader=reader,sender=self.sender),0)
         self.assertFalse(self.notifications)
         self.assertEqual(w.read(w.jobfile(self.req))["status"],"cancelled")
+
+    def test_private_atomic_write_preserves_previous_value_on_failure(self):
+        import stat
+        target=w.ROOT/"atomic.json"
+        w.write(target,{"old":True})
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o600)
+        with self.assertRaises(TypeError):
+            w.write(target,{"bad":object()})
+        self.assertEqual(w.read(target),{"old":True})
+        self.assertEqual(list(target.parent.glob(".atomic.json.*")),[])

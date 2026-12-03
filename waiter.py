@@ -29,8 +29,12 @@ def write(path,obj):
     p=Path(path);p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     t=p.with_name("."+p.name+"."+uuid.uuid4().hex)
     try:
-        t.write_text(json.dumps(obj,ensure_ascii=False))
-        os.chmod(t,0o600);os.replace(t,p)
+        fd=os.open(t,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as handle:
+            json.dump(obj,handle,ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(t,p)
     finally:t.unlink(missing_ok=True)
 
 @contextmanager
