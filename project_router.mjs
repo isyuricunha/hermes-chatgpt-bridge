@@ -62,7 +62,6 @@ async function lock(key) {
  return fileLock(lockPath(key),'This project lane already has a bridge operation running; use status/read later');
 }
 async function tryRouteLock(key){return tryFileLock(lockPath(key));}
-async function isBusy(key){const release=await tryRouteLock(key);if(!release)return true;await release();return false;}
 async function candidateIds(browser) {
  const result=[];
  for(const ctx of browser.contexts()){
@@ -348,7 +347,19 @@ async function lookupReceipt(id) {
  if(!uuid(id))fail('Invalid request_id');
  return await readJson(receiptPath(id));
 }
-export {routeKey,chatIdFromPath,resolveProject,discover,inspectProject,getProjectChat,candidateIds,lock,saveRoute,readJson,routePath,detachedRecovery};
+async function loadRouteRecord({key,project,lane,requestId}){
+ const record=await readJson(routePath(key),{route_key:key,project_id:project.id,project_name:project.name,lane,
+   conversation_id:null,status:'idle'});
+ if(record.project_id!==project.id||record.route_key!==key||fold(record.lane)!==fold(lane))fail('Corrupt route metadata');
+ if(!requestId||record.request_id===requestId)return {record,archived:false};
+ const historic=await readJson(requestPath(requestId),null);
+ if(!historic||historic.request_id!==requestId||historic.route_key!==key||historic.project_id!==project.id||fold(historic.lane)!==fold(lane))
+   fail('Historical request predates archived snapshots or has mismatched identity');
+ if(!['completed','failed','uncertain'].includes(historic.status))
+   fail('Historical request has unresolved status; inspect its conversation without resending');
+ return {record:historic,archived:true};
+}
+export {routeKey,chatIdFromPath,resolveProject,discover,inspectProject,getProjectChat,candidateIds,lock,saveRoute,readJson,routePath,detachedRecovery,loadRouteRecord};
 export async function runRouted({action,args,cdp}) {
  const info={...args};
  if(action==='list_projects'){
@@ -376,29 +387,22 @@ export async function runRouted({action,args,cdp}) {
   if(receipt && args.route && fold(args.route)!==fold(receipt.lane))fail('request_id belongs to another route');
   const key=routeKey(project.id,effectiveLane);
   if(receipt && key!==receipt.route_key)fail('Receipt routing mismatch');
-  const f=routePath(key);
-  let record=await readJson(f,{route_key:key,project_id:project.id,project_name:project.name,lane:effectiveLane,
-    conversation_id:null,status:'idle'});
-  if(record.project_id!==project.id||record.route_key!==key)fail('Corrupt route metadata');
-  if(receipt&&record.request_id!==args.request_id){
-    if(!['read','status'].includes(action))fail('request_id is read-only');
-    const historic=await readJson(requestPath(args.request_id),null);
-    if(!historic||historic.route_key!==key||historic.project_id!==project.id)
-      fail('Historical request predates archived snapshots; inspect its ChatGPT conversation without resending');
-    if(!['completed','failed','uncertain'].includes(historic.status))
-      fail('Historical request has unresolved status; inspect its conversation without resending');
-    process.stdout.write(JSON.stringify({...show(historic,action,project),archived:true})+'\n');
+  const reading=['status','read'].includes(action);
+  release=reading?await tryRouteLock(key):await lock(key);
+  const {record:initial,archived}=await loadRouteRecord({key,project,lane:effectiveLane,requestId:args.request_id});
+  let record=initial;
+  if(archived){
+    if(!reading)fail('request_id is read-only');
+    process.stdout.write(JSON.stringify({...show(record,action,project),archived:true})+'\n');
     return;
   }
-  if(['status','read'].includes(action)){
-    if(await isBusy(key)){
+  if(reading){
+    if(!release){
       process.stdout.write(JSON.stringify({...show(record,action,project),note:'Lane is processing; last committed state'})+'\n');return;
     }
-    release=await lock(key);
     record=await readRoute(b,record,project,action);
     process.stdout.write(JSON.stringify(show(record,action,project))+'\n');return;
   }
-  release=await lock(key);
   if(action==='switch_chat'){
     if(!uuid(args.conversation_id))fail('switch_chat requires conversation_id UUID');
     if(!canSend(record))fail('Cannot switch while this route is pending/uncertain');

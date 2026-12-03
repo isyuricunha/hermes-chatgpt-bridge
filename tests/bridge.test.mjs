@@ -121,3 +121,21 @@ test('kernel locks survive independent contenders and release on process death',
  await fs.mkdir(file);
  await assert.rejects(tryFileLock(file),/Legacy directory lock/);
 });
+
+test('request archive lookup validates identity and observes the latest locked state',async()=>{
+ const {loadRouteRecord}=await import('../project_router.mjs');
+ const lane='race-test',key=routeKey(pid,lane),project={id:pid,name:'Example'};
+ const old=crypto.randomUUID(),fresh=crypto.randomUUID();
+ const release=await lock(key);
+ await saveRoute({route_key:key,project_id:pid,lane,request_id:old,status:'completed',response:'old'});
+ await saveRoute({route_key:key,project_id:pid,lane,request_id:fresh,status:'pending'});
+ await release();
+ const next=await lock(key);
+ try{
+  const active=await loadRouteRecord({key,project,lane});
+  assert.equal(active.record.request_id,fresh);
+  const prior=await loadRouteRecord({key,project,lane,requestId:old});
+  assert.equal(prior.archived,true);assert.equal(prior.record.response,'old');
+  await assert.rejects(loadRouteRecord({key,project,lane,requestId:crypto.randomUUID()}),/Historical request/);
+ }finally{await next();}
+});
