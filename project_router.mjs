@@ -201,6 +201,7 @@ async function dispatch(page,args,rec,project) {
  if(!Array.isArray(args.images)||args.images.length>20)fail('Invalid images');
  const imageData=await imagePayloads(args.images);
  if(args.use_attached&&imageData.length)fail('Cannot combine use_attached with images');
+ const editor=await getComposer(page);
  const attachments=await hasPrepared(page);
  if(args.use_attached) {
    if(!attachments.length)fail('use_attached=true but no composer attachments are ready');
@@ -209,7 +210,7 @@ async function dispatch(page,args,rec,project) {
  if(!args.text.trim()&&!imageData.length&&!attachments.length)fail('Provide text or image attachments');
  const snap=await chatSnapshot(page);
  if(snap.generating)fail('A ChatGPT response is already generating in this conversation');
- const draft=await composerText(await getComposer(page));
+ const draft=await composerText(editor);
  // Only recover a previously failed attempt with the SAME exact message.
  // An uncertain/sending request is NEVER retried, nor is an unrelated draft.
  const recoverOwnDraft=rec.status==='failed' && rec.dispatchAttempted===false &&

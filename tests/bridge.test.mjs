@@ -198,7 +198,7 @@ test('a live ChatGPT conversation cannot be claimed by multiple routes',async()=
 test('send refuses a foreign draft introduced while dispatch intent is persisted',async()=>{
  const {typeAndSend}=await import('../engine.mjs');
  let text='',clicks=0;
- const editor={count:async()=>1,evaluate:async()=>text,focus:async()=>{}};
+ const editor={count:async()=>1,isVisible:async()=>true,isEditable:async()=>true,evaluate:async()=>text,focus:async()=>{}};
  const button={count:async()=>1,waitFor:async()=>{},evaluate:async()=>{clicks++;return true;}};
  const page={
   locator:s=>s.startsWith('[role=')?editor:button,

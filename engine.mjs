@@ -485,11 +485,16 @@ const EDITORS=[
  '[contenteditable="true"][data-placeholder]'
 ];
 async function getComposer(page) {
- for(const selector of EDITORS) {
-   const loc=page.locator(selector);
-   if(await loc.count()===1)return loc;
- }
- fail('ChatGPT message composer not found');
+ const deadline=Date.now()+20000;
+ do{
+   for(const selector of EDITORS) {
+     const loc=page.locator(selector);
+     if(await loc.count()===1 && await loc.isVisible() && await loc.isEditable())return loc;
+   }
+   if(Date.now()>=deadline)break;
+   await page.waitForTimeout(250);
+ }while(true);
+ fail('ChatGPT message composer not found or not editable after hydration');
 }
 async function composerText(editor) {
  return await editor.evaluate(el=>{

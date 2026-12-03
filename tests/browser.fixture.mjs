@@ -120,3 +120,24 @@ test('image-only recovery requires the exact visible attachment chips in a new t
   assert.equal(mismatch.status,'uncertain');
  }finally{await page.close();}
 });
+
+test('real Chromium waits for a hydrated editable composer',async()=>{
+ const page=await fixture();
+ try{
+  await page.locator('#prompt-textarea').evaluate(e=>{e.setAttribute('contenteditable','false');setTimeout(()=>e.setAttribute('contenteditable','true'),750);});
+  const started=Date.now();
+  const editor=await getComposer(page);
+  assert.ok(Date.now()-started>=500);
+  assert.equal(await editor.isEditable(),true);
+ }finally{await page.close();}
+});
+test('real Chromium verifies the full content of a long Unicode multiline message',async()=>{
+ const page=await fixture();
+ try{
+  const text=Array.from({length:300},(_,i)=>String(i).padStart(3,'0')+' | registro sintético de validação | '+'0123456789abcdef'.repeat(3)).join('\n');
+  assert.ok(text.length>24000&&text.length<50000);
+  await typeAndSend(page,text,async()=>{},{expectedNames:[],expectedUrl:url});
+  assert.equal(await composerText(await getComposer(page)),text);
+  assert.equal((await page.evaluate(()=>window.sent)).length,1);
+ }finally{await page.close();}
+});
