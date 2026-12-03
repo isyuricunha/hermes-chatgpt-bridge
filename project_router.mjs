@@ -8,7 +8,7 @@ import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
-import {chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
+import {err,chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
 
 const ROOT=dataDir;
 const ROUTES=path.join(ROOT,'routes-v07');
@@ -269,7 +269,7 @@ async function dispatch(page,args,rec,project) {
   }catch{}
   await saveRoute(state);
  }catch(e){
-  state.status=state.dispatchAttempted?'uncertain':'failed';state.error=String(e.message||e).slice(0,700);
+  state.status=state.dispatchAttempted?'uncertain':'failed';state.error=err(e).slice(0,700);
   // If dispatch happened but the project URL was not confirmed, avoid re-sending.
   if(state.dispatchAttempted) {
     const id=chatIdFromPath(page.url(),project.id);

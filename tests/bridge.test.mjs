@@ -232,3 +232,16 @@ test('image reads reject hidden aliases and non-regular files without blocking',
  assert.equal(result.status,0);
  await assert.rejects(imagePayloads([fifo]),/Image size/);
 });
+
+test('browser errors redact configured endpoint and credential components',async()=>{
+ const {err}=await import('../engine.mjs');
+ const previous=process.env.BROWSER_CDP_URL;
+ process.env.BROWSER_CDP_URL='ws://synthetic-user:synthetic-password@example.invalid:9222/path?key=synthetic-key';
+ try{
+  const message=err(Error('Connection failed '+process.env.BROWSER_CDP_URL+' example.invalid:9222 synthetic-password synthetic-key http://another-user:another-password@other.invalid'));
+  for(const secret of ['synthetic-user','synthetic-password','synthetic-key','example.invalid:9222','another-password'])assert.equal(message.includes(secret),false);
+  assert.match(message,/redacted/);
+ }finally{
+  if(previous===undefined)delete process.env.BROWSER_CDP_URL;else process.env.BROWSER_CDP_URL=previous;
+ }
+});

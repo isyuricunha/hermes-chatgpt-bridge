@@ -27,7 +27,22 @@ const MIMES = {'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.web
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
 const now = () => new Date().toISOString();
 const validId = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
-const err = e => String(e?.message || e).slice(0,1500);
+function err(e) {
+  let message=String(e?.message||e);
+  const endpoint=process.env.BROWSER_CDP_URL;
+  if(endpoint){
+    message=message.split(endpoint).join('[CDP endpoint redacted]');
+    try{
+      const u=new URL(endpoint);
+      if(u.host)message=message.split(u.host).join('[CDP host redacted]');
+      if(u.username)message=message.split(u.username).join('[redacted]');
+      if(u.password)message=message.split(u.password).join('[redacted]');
+      for(const value of u.searchParams.values())if(value)message=message.split(value).join('[redacted]');
+    }catch{}
+  }
+  message=message.replace(/((?:https?|wss?):\/\/)[^\s/@]+:[^\s/@]+@/gi,'$1[redacted]@');
+  return message.slice(0,1500);
+}
 const normalizedText = text => String(text||'').replace(/\s+/g,' ').trim();
 const textDigest = text => crypto.createHash('sha256').update(normalizedText(text)).digest('hex');
 // The UI may prefix authored text with known attachment chips. A prefix
@@ -886,4 +901,4 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     });
 }
 
-export {matchesObservedUser,matchesAttachmentChips,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
+export {err,matchesObservedUser,matchesAttachmentChips,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
