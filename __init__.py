@@ -91,19 +91,29 @@ def _config() -> tuple[str, str, list[str]]:
     except ImportError:
         import yaml
         conf = yaml.safe_load((HERMES_HOME / "config.yaml").read_text(encoding="utf8"))
-    browser = conf.get("browser", {}) if isinstance(conf, dict) else {}
-    cdp = str(browser.get("cdp_url") or "").strip()
+    if not isinstance(conf, dict) or not isinstance(conf.get("browser", {}), dict):
+        raise ValueError("Invalid Hermes browser configuration")
+    browser = conf.get("browser", {})
+    cdp = browser.get("cdp_url") or ""
+    if not isinstance(cdp, str):
+        raise ValueError("browser.cdp_url must be a string")
+    cdp = cdp.strip()
     settings_path = SETTINGS
     if not settings_path.is_file() and HERMES_HOME == Path.home() / ".hermes":
         settings_path = LEGACY_SETTINGS
-    settings = json.loads(settings_path.read_text(encoding="utf8"))
+    settings = json.loads(settings_path.read_text(encoding="utf8")) if settings_path.is_file() else {}
+    if not isinstance(settings, dict):
+        raise ValueError("Bridge settings must be a JSON object")
     roots = settings.get("allowed_image_roots", [str(Path.home() / "Downloads")])
     if not isinstance(roots, list) or any(not isinstance(root, str) or not Path(root).is_absolute() or Path(root).resolve() == Path(Path(root).anchor) for root in roots):
         raise ValueError("allowed_image_roots must be a list of absolute non-root directories")
     url = settings.get("conversation_url", "")
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname != "chatgpt.com" or not parsed.path.startswith("/c/") or parsed.query or parsed.fragment:
-        raise ValueError("Set a valid https://chatgpt.com/c/<id> in settings.json")
+    if not isinstance(url, str):
+        raise ValueError("conversation_url must be a string")
+    if url:
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.netloc != "chatgpt.com" or not re.fullmatch(r"/c/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/?", parsed.path) or parsed.query or parsed.fragment:
+            raise ValueError("Set a valid https://chatgpt.com/c/<id> in settings.json")
     return cdp, url, roots
 
 
@@ -176,7 +186,7 @@ def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
     try:
         cdp,url,roots=_config()
     except (OSError,ValueError,ImportError,KeyError) as e:
-        return _error(f"Bridge config unavailable: {type(e).__name__}: {e}")
+        return _error(f"Bridge config unavailable: {type(e).__name__}; verify browser and settings configuration")
     if not cdp:
         return _error("No Hermes browser.cdp_url configured")
     node=shutil.which("node")

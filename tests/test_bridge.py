@@ -39,6 +39,11 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(bridge._config()[2],[])
                 external.write_text(json.dumps({"conversation_url":url,"allowed_image_roots":[str(root)]}))
                 self.assertEqual(bridge._config()[2],[str(root)])
+                external.write_text(json.dumps({"allowed_image_roots":[]}))
+                self.assertEqual(bridge._config()[1], "")
+                for bad in [[], {"conversation_url": 12}, {"conversation_url":"https://chatgpt.com:444/c/12345678-1234-4321-8123-123456789abc"}, {"conversation_url":"https://chatgpt.com/c/not-a-uuid"}]:
+                    external.write_text(json.dumps(bad))
+                    with self.assertRaises(ValueError): bridge._config()
                 external.write_text(json.dumps({"conversation_url":url,"allowed_image_roots":["/"]}))
                 with self.assertRaises(ValueError):bridge._config()
     def test_profile_storage_isolation_and_legacy_conflict(self):

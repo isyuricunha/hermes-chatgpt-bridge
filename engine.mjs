@@ -57,7 +57,7 @@ function parse() {
 }
 function conversationUrl(value) {
   const u = new URL(value);
-  if (u.protocol !== 'https:' || u.hostname !== 'chatgpt.com' || !/^\/c\/[a-zA-Z0-9-]+\/?$/.test(u.pathname) || u.search || u.hash || u.username || u.password)
+  if (u.protocol !== 'https:' || u.origin !== 'https://chatgpt.com' || !/^\/c\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/?$/i.test(u.pathname) || u.search || u.hash || u.username || u.password)
     fail('Configured conversation URL must be https://chatgpt.com/c/<id>');
   return u.origin + u.pathname.replace(/\/$/, '');
 }
@@ -669,7 +669,7 @@ async function main() {
   const {action,args}=parse();
   const cdp=process.env.BROWSER_CDP_URL;
   if(!cdp) fail('No browser.cdp_url configured');
-  const defaultUrl=conversationUrl(process.env.CHATGPT_CONVERSATION_URL||'');
+  const defaultUrl=process.env.CHATGPT_CONVERSATION_URL||'';
   const sessionId=process.env.HERMES_CHATGPT_SESSION_ID||'';
   if(sessionId) {
     const {loadSessionBinding,runSessionBound}=await import('./session_binding.mjs');
@@ -689,6 +689,8 @@ async function main() {
     const {runRouted}=await import('./project_router.mjs');
     return await runRouted({action,args,cdp,defaultUrl});
   }
+  if(!defaultUrl) fail('Legacy conversation mode requires conversation_url in settings.json');
+  conversationUrl(defaultUrl);
   if(['ask','send','new_chat'].includes(action)) {
     if(args.text===undefined) args.text='';
     if(typeof args.text!=='string'||args.text.length>50000) fail('text must be a string up to 50000 characters');

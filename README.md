@@ -35,7 +35,7 @@ cp -n "$profile_home/plugins/chatgpt-bridge/settings.example.json" "$state_dir/s
 chmod 600 "$state_dir/settings.json"
 ```
 
-Edit the external settings file to contain an actual authorized conversation URL and the absolute directories allowed for direct image uploads. The example UUID is a placeholder. An empty allowlist disables direct image uploads. If no allowlist is specified, only the user's Downloads directory is allowed. Hidden paths, non-image files, oversized files and paths escaping the resolved allowlist are rejected.
+Edit the external settings file to configure directories allowed for direct image uploads. Set an authorized conversation URL only if you use legacy, non-Project mode; Project routing does not require one. An empty allowlist disables direct image uploads. If no allowlist is specified, only the user's Downloads directory is allowed. Hidden paths, non-image files, oversized files and paths escaping the resolved allowlist are rejected.
 
 Configure Hermes' native `browser.cdp_url` for the existing browser. Once configuration is complete:
 
