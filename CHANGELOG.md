@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.1.7 (2026-12-03)
+
+### Bug Fixes
+
+- **routing**: Reuse verified project landing for first dispatch
+  ([`b793053`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/b7930530859eaceffde9d780225f8aa28d5d481c))
+
+
 ## v1.1.6 (2026-12-03)
 
 ### Bug Fixes
