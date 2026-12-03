@@ -182,3 +182,15 @@ test('session-owned routes cannot be entered by explicit legacy lane parameters'
  assert.throws(()=>assertRouteOwner(other,owner),/verified Hermes session/);
  assert.throws(()=>assertRouteOwner(owner.toUpperCase(),null),/verified Hermes session/);
 });
+
+test('a live ChatGPT conversation cannot be claimed by multiple routes',async()=>{
+ const {claimConversation}=await import('../project_router.mjs');
+ const conversation=crypto.randomUUID(),lane='owner',key=routeKey(pid,lane),other=routeKey(pid,'other');
+ const release=await claimConversation(pid,conversation,key);
+ try{
+  await assert.rejects(claimConversation(pid,conversation,other),/Another bridge operation/);
+  await saveRoute({route_key:key,project_id:pid,lane,conversation_id:conversation,status:'idle'});
+ }finally{await release();}
+ await assert.rejects(claimConversation(pid,conversation,other),/already assigned/);
+ const again=await claimConversation(pid,conversation,key);await again();
+});

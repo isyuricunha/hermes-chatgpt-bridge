@@ -103,3 +103,7 @@ be deleted while any bridge process can use them. A leftover directory lock
 from an older version is deliberately rejected. Stop bridge activity, verify
 that its former owner is no longer running, preserve the existing request
 state, and remove only the obsolete directory lock before resuming.
+
+Each active Project conversation is owned by one route. Use that route to
+continue it; create a new conversation for independent work. Archived request
+snapshots remain readable without changing the active conversation.

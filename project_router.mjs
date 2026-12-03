@@ -346,6 +346,22 @@ async function lookupReceipt(id) {
  if(!uuid(id))fail('Invalid request_id');
  return await readJson(receiptPath(id));
 }
+async function claimConversation(projectId,conversationId,key){
+ if(!projectId||!uuid(conversationId))fail('Invalid conversation ownership metadata');
+ const release=await fileLock(path.join(ROUTES,'conversation-locks',projectId+'--'+conversationId),
+   'Another bridge operation is using this ChatGPT conversation');
+ try{
+  const entries=await fs.readdir(ROUTES,{withFileTypes:true});
+  for(const entry of entries){
+   if(!entry.isFile()||!entry.name.startsWith(projectId+'--')||!entry.name.endsWith('.json'))continue;
+   const state=await readJson(path.join(ROUTES,entry.name),null);
+   if(state?.project_id===projectId && state.conversation_id===conversationId && state.route_key!==key)
+     fail('Conversation is already assigned to another route; use that route or create a new chat');
+  }
+  return release;
+ }catch(e){await release();throw e;}
+}
+export {claimConversation};
 async function loadRouteRecord({key,project,lane,requestId}){
  const record=await readJson(routePath(key),{route_key:key,project_id:project.id,project_name:project.name,lane,
    conversation_id:null,status:'idle'});
@@ -381,7 +397,7 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
  if(args.request_id && !receipt)fail('Unknown routed request_id');
  assertRouteOwner(receipt?.lane||lane,ownerRoute);
  const b=await chromium.connectOverCDP(cdp,{timeout:12000});
- let release=null;
+ let release=null,releaseConversation=null;
  try{
   let project;
   if(receipt&&!args.project&&!args.project_id)
@@ -406,12 +422,14 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
     if(!release){
       process.stdout.write(JSON.stringify({...show(record,action,project),note:'Lane is processing; last committed state'})+'\n');return;
     }
+    if(record.conversation_id)releaseConversation=await claimConversation(project.id,record.conversation_id,key);
     record=await readRoute(b,record,project,action);
     process.stdout.write(JSON.stringify(show(record,action,project))+'\n');return;
   }
   if(action==='switch_chat'){
     if(!uuid(args.conversation_id))fail('switch_chat requires conversation_id UUID');
     if(!canSend(record))fail('Cannot switch while this route is pending/uncertain');
+    releaseConversation=await claimConversation(project.id,args.conversation_id,key);
     const page=await getProjectChat(b,project,args.conversation_id,false,key);
     if(!page)fail('Chat not found');
     const snap=await chatSnapshot(page);
@@ -432,6 +450,7 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
   }
   if(!['ask','send','new_chat'].includes(action))fail('Unsupported routed operation');
   if(!canSend(record))fail('Previous project request still pending/uncertain; read before sending');
+  if(record.conversation_id)releaseConversation=await claimConversation(project.id,record.conversation_id,key);
   const fresh=!record.conversation_id;
   if(fresh&&!record.pending_marker){
     record={...record,pending_marker:crypto.randomUUID()};
@@ -449,5 +468,5 @@ export async function runRouted({action,args,cdp,ownerRoute=null}) {
    await sleep(2000);
   }while(true);
   process.stdout.write(JSON.stringify(show(record,action,project))+'\n');
- }finally{if(release)await release();await b.close().catch(()=>{})}
+ }finally{if(releaseConversation)await releaseConversation();if(release)await release();await b.close().catch(()=>{})}
 }
