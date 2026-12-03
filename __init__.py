@@ -201,8 +201,8 @@ def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
         if key in os.environ: env[key]=os.environ[key]
     started_at = time.time()
     try:
-        p=subprocess.run([node,str(ENGINE),"status" if action=="watch" else action,json.dumps(values,ensure_ascii=False)],
-                         env=env,cwd=str(ROOT),stdin=subprocess.DEVNULL,
+        p=subprocess.run([node,str(ENGINE),"status" if action=="watch" else action],
+                         env=env,cwd=str(ROOT),input=json.dumps(values,ensure_ascii=False),
                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                          text=True,timeout=(260 if action=="ask" else 125) if (values.get("project") or values.get("project_id") or session_id) else (205 if action=="ask" else 80),check=False)
     except subprocess.TimeoutExpired:

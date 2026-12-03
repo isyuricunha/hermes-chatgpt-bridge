@@ -183,8 +183,8 @@ def read_remote(req):
         if name in os.environ:env[name]=os.environ[name]
     import shutil
     p=subprocess.run([shutil.which("node") or "node",str(Path(__file__).resolve().parent/"engine.mjs"),
-                      "read",json.dumps({"request_id":req})],env=env,cwd=Path(__file__).resolve().parent,
-                     stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                      "read"],env=env,cwd=Path(__file__).resolve().parent,
+                     input=json.dumps({"request_id":req}),stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                      text=True,timeout=90,check=False)
     if p.returncode:raise RuntimeError("Read error code "+str(p.returncode))
     return json.loads(p.stdout.strip().splitlines()[-1])

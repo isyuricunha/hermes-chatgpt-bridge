@@ -57,6 +57,13 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(bridge._data_dir(a),legacy)
             (a/"plugin-data"/"chatgpt-bridge").mkdir(parents=True)
             with self.assertRaises(ValueError):bridge._data_dir(a)
+    def test_message_is_sent_via_stdin_not_process_arguments(self):
+        secret = "synthetic-private-prompt"
+        with patch.object(bridge, "_config", return_value=("http://127.0.0.1:9222","",[])), patch.object(bridge.shutil,"which",return_value="node"), patch.object(bridge.subprocess,"run",return_value=types.SimpleNamespace(stdout='{"success":true,"status":"pending"}',returncode=0)) as run:
+            self.assertTrue(json.loads(bridge.handle({"action":"send","text":secret,"project":"Example"}))["success"])
+            args, kwargs = run.call_args
+            self.assertNotIn(secret, " ".join(args[0]))
+            self.assertEqual(json.loads(kwargs["input"])["text"],secret)
     def test_watcher_permission_defaults_to_disabled(self):
         with patch.object(waiter,"_config_scalar",return_value=None):
             self.assertFalse(waiter.permitted())

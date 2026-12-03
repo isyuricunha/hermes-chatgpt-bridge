@@ -7,6 +7,7 @@
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -51,7 +52,7 @@ async function visibleAttachments(page) {
 function parse() {
   const [, , action, raw] = process.argv;
   if (!['ask','send','read','status','new_chat','switch_chat','list_projects','bind_project','unbind_project'].includes(action)) fail('Invalid action');
-  const args = JSON.parse(raw || '{}');
+  const args = JSON.parse((raw ?? readFileSync(0,'utf8')) || '{}');
   if (!args || typeof args !== 'object' || Array.isArray(args)) fail('Arguments must be a JSON object');
   return {action,args};
 }
@@ -665,8 +666,7 @@ async function recoverPendingCreation(browser,active,state) {
   const result=await finalizeNewChat(page,active,state);
   return {...result,page};
 }
-async function main() {
-  const {action,args}=parse();
+async function main({action,args}) {
   const cdp=process.env.BROWSER_CDP_URL;
   if(!cdp) fail('No browser.cdp_url configured');
   const defaultUrl=process.env.CHATGPT_CONVERSATION_URL||'';
@@ -839,12 +839,13 @@ function visible(state,action) {
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const action=process.argv[2]||'';
+  let parsed;
+  try { parsed=parse(); } catch(e) { emit({success:false,status:'error',error:err(e)}); process.exit(1); }
+  const {action,args}=parsed;
   // Hard end-of-life guard: detached CDP subprocesses must not live forever.
   // Project name discovery and first-chat navigation add setup time.
   // Keep legacy operation budgets unchanged.
-  const projectRun=(process.argv[3]||'').includes('"project"')||
-    (process.argv[3]||'').includes('"project_id"');
+  const projectRun=!!(process.env.HERMES_CHATGPT_SESSION_ID || args.project || args.project_id || args.route || args.request_id || action==='list_projects');
   const limitMs=action==='ask'?(projectRun?245000:190000):
     (action==='read'||action==='status')?(projectRun?90000:45000): (projectRun?110000:74000);
   const watchdog=setTimeout(async()=>{
@@ -855,7 +856,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     emit({success:false,status:'error',error:'Browser operation timed out; check status before trying to send again'});
     process.exit(124);
   },limitMs);
-  main().then(()=>{clearTimeout(watchdog);})
+  main(parsed).then(()=>{clearTimeout(watchdog);})
     .catch(e=>{
       clearTimeout(watchdog);
       emit({success:false,status:'error',error:err(e)});
