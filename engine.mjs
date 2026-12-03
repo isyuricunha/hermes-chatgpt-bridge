@@ -7,7 +7,7 @@
  */
 import { chromium } from 'playwright-core';
 import fs from 'node:fs/promises';
-import {readFileSync} from 'node:fs';
+import {readFileSync,constants as fsConstants} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -172,19 +172,37 @@ async function imagePayloads(files) {
   let bytes=0; const out=[]; const seen=new Set();
   for (const file of files) {
     if (!path.isAbsolute(file)) fail('Image path must be absolute');
+    if(file.split(path.sep).some(part=>part.startsWith('.') && part.length>1)) fail('Hidden/private image path blocked');
     const resolved=await fs.realpath(file);
     const roots=await Promise.all(ROOTS.map(root=>fs.realpath(root).catch(()=>null)));
     if (!roots.some(root=>root && root!==path.parse(root).root && resolved.startsWith(root+path.sep))) fail('Image outside allowed workspace directories');
     if (resolved.split(path.sep).some(part=>part.startsWith('.') && part.length>1)) fail('Hidden/private image path blocked');
     const ext=path.extname(resolved).toLowerCase();
     if (!MIMES[ext]) fail('Only image attachments are supported');
-    const s=await fs.stat(resolved);
-    if (!s.isFile() || s.size<=0 || s.size>MAX_FILE_BYTES) fail('Image size must be 1 byte to 25 MiB');
-    bytes+=s.size; if(bytes>MAX_TOTAL_BYTES) fail('Images exceed 80 MiB total');
-    const name=path.basename(resolved);
-    if(seen.has(name)) fail('Image filenames must be unique in one request');
-    seen.add(name);
-    out.push({name,mimeType:MIMES[ext],buffer:await fs.readFile(resolved)});
+    const handle=await fs.open(resolved,fsConstants.O_RDONLY|fsConstants.O_NOFOLLOW|fsConstants.O_NONBLOCK);
+    try{
+      // Resolve the opened descriptor, not a pathname that can be replaced
+      // between validation and reading. Linux procfs is required for this guard.
+      const actual=await fs.realpath('/proc/self/fd/'+handle.fd);
+      if(actual!==resolved||!roots.some(root=>root&&actual.startsWith(root+path.sep)))
+        fail('Image path changed during validation');
+      const s=await handle.stat();
+      if(!s.isFile() || s.size<=0 || s.size>MAX_FILE_BYTES) fail('Image size must be 1 byte to 25 MiB');
+      bytes+=s.size; if(bytes>MAX_TOTAL_BYTES) fail('Images exceed 80 MiB total');
+      const name=path.basename(resolved);
+      if(seen.has(name)) fail('Image filenames must be unique in one request');
+      seen.add(name);
+      const buffer=Buffer.alloc(s.size);
+      let read=0;
+      while(read<buffer.length){
+        const chunk=await handle.read(buffer,read,buffer.length-read,read);
+        if(!chunk.bytesRead)break;
+        read+=chunk.bytesRead;
+      }
+      if(read!==s.size || (await handle.stat()).size!==s.size)fail('Image changed while reading; retry explicitly');
+      out.push({name,mimeType:MIMES[ext],buffer});
+    }finally{await handle.close();}
+
   }
   return out;
 }

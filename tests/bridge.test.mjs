@@ -222,3 +222,13 @@ test('kernel locks are released when their owning process is killed',async()=>{
  assert.equal(run().signal,'SIGKILL');
  const afterDeath=await tryFileLock(file);assert.ok(afterDeath);await afterDeath();
 });
+
+test('image reads reject hidden aliases and non-regular files without blocking',async()=>{
+ const real=path.join(allowed,'regular.png'),hidden=path.join(allowed,'.alias.png');
+ await fs.writeFile(real,'synthetic');await fs.symlink(real,hidden);
+ await assert.rejects(imagePayloads([hidden]),/Hidden/);
+ const fifo=path.join(allowed,'pipe.png');
+ const result=spawnSync('mkfifo',[fifo]);
+ assert.equal(result.status,0);
+ await assert.rejects(imagePayloads([fifo]),/Image size/);
+});

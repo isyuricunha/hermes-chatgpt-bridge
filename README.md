@@ -12,7 +12,7 @@ Project-aware browser collaboration for [Hermes Agent](https://hermes-agent.nous
 
 ## Requirements
 
-- Linux with util-linux `flock`, Python 3.10+, Node.js 22+ and npm.
+- Linux with util-linux `flock` and mounted procfs, Python 3.10+, Node.js 22+ and npm.
 - Hermes Agent with plugin registration and gateway injection APIs; tested against the installed Hermes runtime only when explicitly noted.
 - An already authenticated Chromium browser accessible through `browser.cdp_url`. Secure this privileged endpoint; never expose it publicly.
 - The plugin ships no browser credentials, conversations, cookies or deployment-specific configuration.
