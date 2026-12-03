@@ -97,13 +97,18 @@ def binding(sid):
     if b.get("route")!="hermes-"+digest(sid)[:32]:return None
     return b
 
+def valid_request_id(req):
+    if not isinstance(req,str) or len(req)!=36:return False
+    try:return str(uuid.UUID(req))==req.lower()
+    except (TypeError,ValueError):return False
+
 def receipt(req):
-    if not isinstance(req,str) or len(req)!=36:return None
-    try:uuid.UUID(req)
-    except (TypeError,ValueError):return None
+    if not valid_request_id(req):return None
     return read(DATA/"routes-v07"/"receipts"/(req+".json"),None)
 
-def jobfile(req): return ROOT/"jobs"/(req+".json")
+def jobfile(req):
+    if not valid_request_id(req):raise ValueError("Invalid request identifier")
+    return ROOT/"jobs"/(req+".json")
 def stopfile(key):return ROOT/"stops"/(digest(key)+".json")
 
 def cancel(key,reason):
@@ -145,7 +150,7 @@ def arm(sid,result,started):
 
 def inspect(sid,result):
     req=result.get("request_id")
-    if not isinstance(req,str) or len(req)!=36:return {}
+    if not valid_request_id(req):return {}
     job=read(jobfile(req))
     if not job or job.get("sid")!=sid:return {}
     out={"wait_status":job.get("status","unknown"),"wait_request_id":req}
@@ -162,7 +167,7 @@ def inspect(sid,result):
 def read_consumed(result):
     if result.get("status")!="completed":return
     req=result.get("request_id")
-    if not req:return
+    if not valid_request_id(req):return
     with serialized():
         p=jobfile(req);j=read(p)
         if j and j.get("status")=="watching":

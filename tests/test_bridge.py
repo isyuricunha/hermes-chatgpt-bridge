@@ -71,11 +71,19 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(waiter.permitted())
     def test_cancel_only_matching_session(self):
         with tempfile.TemporaryDirectory() as d,patch.object(waiter,"ROOT",Path(d)):
-            for req,key in [("a","one"),("b","two")]:
+            a,b="12345678-1234-4321-8123-123456789abc","22345678-1234-4321-8123-123456789abc"
+            for req,key in [(a,"one"),(b,"two")]:
                 waiter.write(waiter.jobfile(req),{"status":"watching","key":key})
             waiter.cancel("one","stop")
-            self.assertEqual(waiter.read(waiter.jobfile("a"))["status"],"cancelled")
-            self.assertEqual(waiter.read(waiter.jobfile("b"))["status"],"watching")
+            self.assertEqual(waiter.read(waiter.jobfile(a))["status"],"cancelled")
+            self.assertEqual(waiter.read(waiter.jobfile(b))["status"],"watching")
+    def test_watcher_rejects_non_uuid_path_components(self):
+        for value in ["../"+"a"*33, "/"+"x"*35, "a"*36, None, 1]:
+            with self.subTest(value=value):
+                self.assertIsNone(waiter.receipt(value))
+                self.assertEqual(waiter.inspect("session",{"request_id":value}),{})
+                with self.assertRaises(ValueError): waiter.jobfile(value)
+                waiter.read_consumed({"request_id":value,"status":"completed"})
     def test_manual_read_consumes_watch(self):
         with tempfile.TemporaryDirectory() as d,patch.object(waiter,"ROOT",Path(d)):
             req="12345678-1234-4321-8123-123456789abc"
