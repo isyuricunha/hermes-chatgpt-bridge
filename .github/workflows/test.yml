@@ -25,9 +25,21 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: python -B -m unittest discover -s tests -p 'test_*.py' -v
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts
+      - run: node node_modules/playwright-core/cli.js install --with-deps chromium --only-shell
+      - run: npm run test:browser
   release:
     if: github.repository == 'isyuricunha/hermes-chatgpt-bridge' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: test
+    needs: [test, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write

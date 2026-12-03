@@ -1,0 +1,107 @@
+import {test,after,before} from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'bridge-browser-'));
+process.env.HERMES_HOME=tmp;
+delete process.env.HERMES_CHATGPT_DATA_DIR;
+const {typeAndSend,responseStatus,attachImages,composerText,getComposer}=await import('../engine.mjs');
+let browser,context;
+before(async()=>{
+ browser=await chromium.launch({headless:true});
+ context=await browser.newContext({serviceWorkers:'block'});
+ await context.route('**/*',route=>route.fulfill({status:200,contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><title>Isolated fixture</title>'}));
+});
+after(async()=>{await browser?.close();await fs.rm(tmp,{recursive:true,force:true});});
+const cid='12345678-1234-4321-8123-123456789abc';
+const url='https://chatgpt.com/c/'+cid;
+const fixture=async()=>{
+ const page=await context.newPage();
+ await page.goto(url);
+ await page.setContent('<div id="prompt-textarea" role="textbox" aria-label="Ask ChatGPT" contenteditable="true"></div><input type="file" multiple aria-label="Attach files" accept="image/*"><button data-testid="send-button">Send</button><div id="attachments"></div><main id="history"></main>');
+ await page.evaluate(()=>{
+  window.sent=[];
+  document.querySelector('input').addEventListener('change',event=>{
+   for(const file of event.target.files){
+    const button=document.createElement('button');button.setAttribute('aria-label','Remove '+file.name);
+    document.querySelector('#attachments').append(button);
+   }
+  });
+  document.querySelector('[data-testid="send-button"]').addEventListener('click',()=>{
+   window.sent.push({text:document.querySelector('#prompt-textarea').innerText,
+     files:[...document.querySelectorAll('[aria-label^="Remove "]')].map(b=>b.getAttribute('aria-label').slice(7))});
+  });
+ });
+ return page;
+};
+test('real Chromium sends one verified text message',async()=>{
+ const page=await fixture();
+ try{
+  let dispatches=0;
+  await typeAndSend(page,'Synthetic message',async()=>{dispatches++;},{expectedNames:[],expectedUrl:url});
+  assert.equal(dispatches,1);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[{text:'Synthetic message',files:[]}]);
+ }finally{await page.close();}
+});
+test('real Chromium rejects a changed draft before clicking Send',async()=>{
+ const page=await fixture();
+ try{
+  await assert.rejects(typeAndSend(page,'Approved',async()=>{await page.locator('#prompt-textarea').fill('Foreign');},{expectedNames:[],expectedUrl:url}),/Composer changed/);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+ }finally{await page.close();}
+});
+test('real Chromium sends only explicitly authorized attachment names',async()=>{
+ const page=await fixture();
+ try{
+  await attachImages(page,[{name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('test fixture')}]);
+  await typeAndSend(page,'',async()=>{},{expectedNames:['synthetic.png'],expectedUrl:url});
+  assert.deepEqual(await page.evaluate(()=>window.sent),[{text:'',files:['synthetic.png']}]);
+ }finally{await page.close();}
+});
+test('real Chromium blocks extra attachment added during intent persistence',async()=>{
+ const page=await fixture();
+ try{
+  await attachImages(page,[{name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from('test fixture')}]);
+  await assert.rejects(typeAndSend(page,'',async()=>{
+   await page.evaluate(()=>{const b=document.createElement('button');b.setAttribute('aria-label','Remove foreign.png');document.querySelector('#attachments').append(b);});
+  },{expectedNames:['synthetic.png'],expectedUrl:url}),/attachment set changed/);
+  assert.deepEqual(await page.evaluate(()=>window.sent),[]);
+ }finally{await page.close();}
+});
+test('real Chromium returns only the matching historical turn',async()=>{
+ const page=await fixture();
+ try{
+  await page.locator('#history').evaluate(el=>{
+   const add=(key,user,assistant)=>{
+    const turn=document.createElement('section');turn.setAttribute('data-turn-key',key);
+    const u=document.createElement('div');u.className='group/user-message';u.textContent=user;turn.append(u);
+    const a=document.createElement('div');a.setAttribute('data-chatgpt-selection-message-id','synthetic');a.textContent=assistant;turn.append(a);el.append(turn);
+   };
+   add('before','Older','Old');
+   add('target','Synthetic message','Correct response');
+   add('newer','Unrelated prompt','Wrong response');
+  });
+  const message='Synthetic message';
+  const state={status:'pending',baselineTurnKey:'before',activeTurnKey:'target',
+   expectedTextPreview:message,expectedTextDigest:crypto.createHash('sha256').update(message).digest('hex'),
+   expectedNames:[],lastSeenText:'Correct response',stableSince:Date.now()-6000};
+  const result=await responseStatus(page,state,'read');
+  assert.equal(result.status,'completed');assert.equal(result.response,'Correct response');
+  const mismatch=await responseStatus(page,{...state,activeTurnKey:'newer'},'read');
+  assert.equal(mismatch.status,'uncertain');
+ }finally{await page.close();}
+});
+test('real Chromium preserves multiline message contents',async()=>{
+ const page=await fixture();
+ try{
+  const text='First line\nSecond line\n\nFinal line';
+  await typeAndSend(page,text,async()=>{},{expectedNames:[],expectedUrl:url});
+  assert.equal((await page.evaluate(()=>window.sent)).length,1);
+  assert.equal(await page.locator('#prompt-textarea').evaluate(el=>el.innerHTML),
+   'First line<div>Second line</div><div><br></div><div>Final line</div>');
+ }finally{await page.close();}
+});
