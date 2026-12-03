@@ -7,9 +7,10 @@ import path from 'node:path';
 import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
 import {atomicJson as atomic} from './atomic_json.mjs';
+import {rawDraftDigest,withComposerDispatch} from './draft_recovery.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
-import {err,chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
+import {err,chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer,recoverCompletedLandingDraft} from './engine.mjs';
 
 const ROOT=dataDir;
 const ROUTES=path.join(ROOT,'routes-v07');
@@ -196,6 +197,9 @@ async function getProjectChat(browser,project,conversationId,create=false,routeK
 const canSend=s=>!s||!['preparing','sending','pending','uncertain'].includes(s.status);
 const hasPrepared=async p=>visibleAttachments(p);
 async function dispatch(page,args,rec,project) {
+ return withComposerDispatch(()=>dispatchLocked(page,args,rec,project));
+}
+async function dispatchLocked(page,args,rec,project) {
  if(!canSend(rec))fail('Previous request in this Project lane is still pending/uncertain; do not resend');
  if(typeof args.text!=='string'||args.text.length>50000)fail('Invalid text');
  if(!Array.isArray(args.images)||args.images.length>20)fail('Invalid images');
@@ -210,19 +214,23 @@ async function dispatch(page,args,rec,project) {
  if(!args.text.trim()&&!imageData.length&&!attachments.length)fail('Provide text or image attachments');
  const snap=await chatSnapshot(page);
  if(snap.generating)fail('A ChatGPT response is already generating in this conversation');
- const draft=await composerText(editor);
- // Only recover a previously failed attempt with the SAME exact message.
- // An uncertain/sending request is NEVER retried, nor is an unrelated draft.
- const recoverOwnDraft=rec.status==='failed' && rec.dispatchAttempted===false &&
-   rec.expectedTextDigest && rec.expectedTextDigest===digest(tidy(args.text));
- if(draft && !(recoverOwnDraft &&
-   (draft===args.text || (draft.length>=32 && args.text.startsWith(draft)))))
-     fail('Composer contains a foreign text draft; no message sent');
  const initialPageUrl=page.url();
+ const draft=await composerText(editor);
+ // Only exact text from a previously failed, undispatched request can be reused.
+ const recoverOwnDraft=rec.status==='failed' && rec.dispatchAttempted===false &&
+   rec.expectedTextDigest===digest(tidy(args.text)) &&
+   (!rec.expectedRawTextDigest||rec.expectedRawTextDigest===rawDraftDigest(args.text)) && draft===args.text;
+ if(draft&&!recoverOwnDraft){
+   const landing=new RegExp('^/g/'+project.id+'(?:-[a-z0-9-]+)?/project/?$','i');
+   if(rec.conversation_id||!rec.pending_marker||!landing.test(new URL(initialPageUrl).pathname))
+     fail('Composer contains a foreign text draft; no message sent');
+   await recoverCompletedLandingDraft(page,'chatgpt-bridge-v07:'+rec.pending_marker,initialPageUrl,editor);
+ }
  const state={route_key:rec.route_key,project_id:project.id,project_name:project.name,lane:rec.lane,
   request_id:crypto.randomUUID(),status:'preparing',createdAt:now(),conversation_id:rec.conversation_id||null,
   baselineTurnKey:snap.lastTurnKey||null,baselineUsers:snap.users??0,baselineAssistants:snap.assistants??0,
   expectedTextDigest:args.text.trim()?digest(tidy(args.text)):null,
+  expectedRawTextDigest:args.text?rawDraftDigest(args.text):null,
   expectedTextPreview:args.text.trim()?tidy(args.text).slice(0,128):null,
   expectedNames:[...attachments,...imageData.map(x=>x.name)],
   dispatchAttempted:false,imageCount:attachments.length+imageData.length,pending_marker:rec.pending_marker||null};

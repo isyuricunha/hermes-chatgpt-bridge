@@ -281,3 +281,24 @@ test('project listing uses a single fresh sidebar and does not navigate every ca
  assert.equal(opened,1);assert.equal(navigations,1);assert.equal(closed,1);
  assert.throws(()=>normalizeProjectRows([{id:pid,name:'A'},{id:pid,name:'B'}]),/Conflicting labels/);
 });
+
+test('draft provenance rejects unknown, partial, attachment-bearing and unresolved text',async()=>{
+ const {classifyDraft,rawDraftDigest,sourceConversation,withComposerDispatch}=await import('../draft_recovery.mjs');
+ const text='A complete submitted message',hash=rawDraftDigest(text);
+ const receipt={request_id:cid,project_id:pid,conversation_id:cid,status:'completed',dispatchAttempted:true,
+  completedAt:new Date().toISOString(),expectedTextDigest:hash,expectedRawTextDigest:hash,expectedNames:[]};
+ assert.equal(classifyDraft(text,[receipt]).exact,receipt);
+ assert.equal(classifyDraft(text.slice(0,-1),[receipt]).candidates.length,0);
+ assert.equal(classifyDraft(text,[{...receipt,expectedNames:['file.png']}]).candidates.length,0);
+ assert.equal(classifyDraft(text,[{...receipt,dispatchAttempted:false}]).candidates.length,0);
+ assert.equal(classifyDraft(text,[receipt,{...receipt,status:'pending'}]).blocked,true);
+ assert.equal(classifyDraft(text,[receipt,{...receipt,status:'uncertain',expectedRawTextDigest:rawDraftDigest(text+' ')}]).blocked,true);
+ const old={...receipt,expectedRawTextDigest:undefined};
+ assert.equal(classifyDraft(text,[old]).exact,null);
+ assert.equal(classifyDraft(text,[old]).candidates.length,1);
+ assert.equal(sourceConversation({...receipt,conversation_id:'../invalid'}),null);
+ await withComposerDispatch(async()=>{
+  await assert.rejects(withComposerDispatch(async()=>{}),/Another bridge send/);
+ });
+ await withComposerDispatch(async()=>{});
+});

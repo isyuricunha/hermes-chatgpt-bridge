@@ -171,3 +171,64 @@ test('real Chromium excludes a separate long-message expansion control from the 
   assert.equal(literal.status,'completed');
  }finally{await page.close();}
 });
+
+test('real Chromium clears only an exactly proven completed bridge draft on a marked new Project tab',async()=>{
+ const {recoverCompletedLandingDraft}=await import('../engine.mjs');
+ const {rawDraftDigest}=await import('../draft_recovery.mjs');
+ const {dataDir}=await import('../state_path.mjs');
+ const {atomicJson}=await import('../atomic_json.mjs');
+ const pid='g-p-'+'a'.repeat(32), other='g-p-'+'b'.repeat(32);
+ const text='Synthetic completed text for cross-project draft recovery';
+ const requestId=crypto.randomUUID(), marker='chatgpt-bridge-v07:'+crypto.randomUUID();
+ const source=await context.newPage(),landing=await fixture();
+ const file=path.join(dataDir,'routes-v07','requests',requestId+'.json');
+ const receipt={request_id:requestId,project_id:pid,conversation_id:cid,status:'completed',dispatchAttempted:true,
+  completedAt:new Date().toISOString(),baselineTurnKey:'before',activeTurnKey:'target',expectedTextPreview:text,
+  expectedTextDigest:rawDraftDigest(text),expectedNames:[]};
+ try{
+  await source.goto('https://chatgpt.com/g/'+pid+'/c/'+cid);
+  await source.setContent('<section data-turn-key="target"><div class="group/user-message"></div></section>');
+  await source.locator('.group\\/user-message').evaluate((e,t)=>e.textContent=t,text);
+  const landingUrl='https://chatgpt.com/g/'+other+'/project';
+  // The fixture route is intercepted locally: no live web requests.
+  await landing.goto(landingUrl);
+  await landing.setContent('<div role="textbox" aria-label="New chat in Test" contenteditable="true"></div><button data-testid="send-button">Send</button>');
+  await landing.evaluate(m=>window.name=m,marker);
+  const editor=await getComposer(landing);
+  await editor.fill(text);
+  await atomicJson(file,receipt);
+  assert.equal(await recoverCompletedLandingDraft(landing,marker,landingUrl,editor),true);
+  assert.equal(await composerText(editor),'');
+  assert.equal(await source.locator('.group\\/user-message').innerText(),text);
+  const journals=await fs.readdir(path.join(dataDir,'draft-recovery'));
+  assert.ok(journals.length>=1);
+  // A receipt with an exact hash still needs the source in this authenticated context.
+  await editor.fill(text);
+  await atomicJson(file,{...receipt,expectedRawTextDigest:rawDraftDigest(text)});
+  await landing.evaluate(()=>window.name='unowned');
+  await assert.rejects(recoverCompletedLandingDraft(landing,marker,landingUrl,editor),/foreign text draft/);
+  assert.equal(await composerText(editor),text);
+  await landing.evaluate(m=>window.name=m,marker);
+  await atomicJson(file,{...receipt,status:'uncertain',expectedRawTextDigest:rawDraftDigest(text)});
+  await assert.rejects(recoverCompletedLandingDraft(landing,marker,landingUrl,editor),/unresolved bridge request/);
+  assert.equal(await composerText(editor),text);
+  await atomicJson(file,{...receipt,expectedRawTextDigest:rawDraftDigest(text)});
+  await landing.evaluate(()=>{const b=document.createElement('button');b.setAttribute('aria-label','Remove human.png');document.body.append(b);});
+  await assert.rejects(recoverCompletedLandingDraft(landing,marker,landingUrl,editor),/foreign text draft/);
+  assert.equal(await composerText(editor),text);
+  await landing.locator('button[aria-label="Remove human.png"]').evaluate(e=>e.remove());
+  await editor.fill('Unknown human draft');
+  await assert.rejects(recoverCompletedLandingDraft(landing,marker,landingUrl,editor),/foreign text draft/);
+  assert.equal(await composerText(editor),'Unknown human draft');
+  await editor.fill(text);
+  assert.equal(await recoverCompletedLandingDraft(landing,marker,landingUrl,editor),true);
+  assert.equal(await composerText(editor),'');
+  // A normal conversation is not a disposable landing tab.
+  await landing.goto('https://chatgpt.com/c/'+cid);
+  await landing.setContent('<div id="prompt-textarea" contenteditable="true"></div>');
+  await landing.evaluate(m=>window.name=m,marker);
+  const existing=await getComposer(landing);await existing.fill(text);
+  await assert.rejects(recoverCompletedLandingDraft(landing,marker,landing.url(),existing),/foreign text draft/);
+  assert.equal(await composerText(existing),text);
+ }finally{await fs.rm(file,{force:true});await source.close();await landing.close();}
+});

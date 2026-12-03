@@ -116,3 +116,7 @@ continue it; create a new conversation for independent work. Archived request
 snapshots remain readable without changing the active conversation.
 
 Project listing reports the current authenticated sidebar snapshot in one browser navigation. It does not enumerate hidden Projects or return stale cached names. Use an explicit Project ID for a Project not currently listed; its page is verified before use.
+
+### Recovering saved composer drafts
+
+New bridge-owned conversation tabs can automatically remove a text-only draft only if it matches a completed local bridge receipt and the original submitted message is verified in the authenticated browser. Unknown drafts, attachments, unresolved requests, and drafts in existing conversations remain untouched. The recovery audit reference is stored in the local profile's bridge data directory, not in the repository. The short composer preparation/dispatch phase is serialized per profile; response generation and reads remain independent across lanes. If another send is preparing, retry only after confirming no request was created. No browser storage, cookies, or private API endpoints are modified.

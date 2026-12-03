@@ -15,6 +15,7 @@ import {pathToFileURL} from 'node:url';
 import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
 import {atomicJson as storeJson} from './atomic_json.mjs';
+import {rawDraftDigest,draftProvenance,sourceConversation,withComposerDispatch} from './draft_recovery.mjs';
 
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const fail = msg => { throw new Error(msg); };
@@ -531,20 +532,83 @@ async function composerText(editor) {
    return blocks.map(leaf).join('\n');
  });
 }
+// Only a bridge-owned, unsent landing tab can discard a proven, already
+// submitted text draft. Never overwrite an existing conversation's composer.
+async function recoverCompletedLandingDraft(page,marker,expectedUrl,editor){
+ const owned=async()=>{
+   const url=new URL(expectedUrl);
+   const root=url.pathname==='/'&&/^chatgpt-bridge-new:[a-f0-9-]{36}$/i.test(marker);
+   const project=/^\/g\/g-p-[a-f0-9]{32}(?:-[a-z0-9-]+)?\/project\/?$/i.test(url.pathname)&&
+     /^chatgpt-bridge-v07:[a-f0-9-]{36}$/i.test(marker);
+   return (root||project)&&url.origin==='https://chatgpt.com'&&!url.search&&!url.hash&&
+     page.url()===expectedUrl&&await page.evaluate(()=>window.name)===marker;
+ };
+ const text=await composerText(editor);
+ if(!text)return false;
+ if(!marker||!await owned()||(await visibleAttachments(page)).length)
+   fail('Composer contains a foreign text draft; no message sent');
+ const provenance=await draftProvenance(text);
+ if(provenance.blocked)fail('Composer draft matches an unresolved bridge request; no message sent');
+ // Confirm the source in the currently authenticated browser, even with an
+ // exact local digest: the CDP endpoint itself is not an account identity.
+ // Older receipts must also match the exact original rendered text.
+ const candidate=provenance.exact||provenance.candidates[0];
+ const receipt=candidate&&await verifyCompletedSource(page,candidate,text)?candidate:null;
+ if(!receipt)fail('Composer contains a foreign text draft; no message sent');
+ if(!await owned()||(await visibleAttachments(page)).length||await composerText(editor)!==text)
+   fail('Composer changed during draft recovery; no message sent');
+ // Preserve a local audit reference to the original completed receipt.
+ // The exact text is already available in that conversation; do not duplicate it.
+ await storeJson(path.join(STORE,'draft-recovery',crypto.randomUUID()+'.json'),{
+   request_id:receipt.request_id,source:sourceConversation(receipt),digest:rawDraftDigest(text),recovered_at:now()
+ });
+ if(!await owned()||(await visibleAttachments(page)).length||await composerText(editor)!==text)
+   fail('Composer changed during draft recovery; no message sent');
+ await editor.fill('',{timeout:8000});
+ await page.waitForTimeout(250);
+ if(await composerText(editor)!=='')fail('Completed bridge draft was restored by the UI; no message sent');
+ return true;
+}
+async function verifyCompletedSource(page,receipt,text){
+ const url=sourceConversation(receipt);if(!url)return false;
+ const matches=p=>{
+  try{
+   const actual=new URL(p.url()),target=new URL(url);
+   if(actual.origin!==target.origin||actual.search||actual.hash)return false;
+   if(actual.pathname===target.pathname)return true;
+   const m=target.pathname.match(/^\/g\/(g-p-[a-f0-9]{32})\/c\/([a-f0-9-]{36})$/i);
+   return !!m&&new RegExp('^/g/'+m[1]+'(?:-[a-z0-9-]+)?/c/'+m[2]+'/?$','i').test(actual.pathname);
+  }catch{return false;}
+ };
+ const exact=receipt.expectedRawTextDigest===rawDraftDigest(text);
+ const verified=snap=>verifiedSubmission(receipt,snap)&&(exact||snap.lastUserText===text);
+ const context=page.context();
+ const existing=context.pages().filter(p=>p!==page&&!p.isClosed()&&matches(p));
+ let probe;
+ try{
+  if(existing.length===1){
+   const snap=await chatSnapshot(existing[0],receipt);
+   if(verified(snap))return true;
+  }
+  // Use a disposable read-only tab, never modify another conversation's editor.
+  probe=await context.newPage();
+  await probe.goto(url,{waitUntil:'domcontentloaded',timeout:12000});
+  if(!matches(probe))return false;
+  await probe.locator('[data-turn-key],[data-message-author-role="user"]').first().waitFor({state:'attached',timeout:8000});
+  await ensureTargetMaterialized(probe,receipt);
+  const snap=await chatSnapshot(probe,receipt);
+  return matches(probe)&&verified(snap);
+ }catch{return false;}
+ finally{if(probe)await probe.close().catch(()=>{});}
+}
 async function typeAndSend(page,text,onDispatch,options={}) {
  const editor=await getComposer(page);
  const existing=await composerText(editor);
  const permitRecover=options.recoverOwnDraft===true;
  if(text) {
    if(existing) {
-     if(!permitRecover||!(existing===text || (existing.length>=32 && text.startsWith(existing))))
+     if(!permitRecover||existing!==text)
        fail('Composer contains a foreign draft; refusing to overwrite or send');
-     if(existing!==text) {
-       // Only permitted when a previous saved failed attempt had the same digest
-       // and dispatchAttempted=false. Never clear a human-written draft.
-       await editor.fill('',{timeout:18000});
-       if(await composerText(editor))fail('Could not clear previously failed bridge draft');
-     }
    }
    if(existing!==text) {
      await editor.focus();
@@ -590,20 +654,24 @@ async function typeAndSend(page,text,onDispatch,options={}) {
  if(!enabled) fail('Send button disabled at dispatch time');
 }
 
-async function sendRequest(page,args,url,previous) {
+async function sendRequest(page,args,url,previous,marker=null) {
+ return withComposerDispatch(()=>sendRequestLocked(page,args,url,previous,marker));
+}
+async function sendRequestLocked(page,args,url,previous,marker) {
   if(typeof args.text!=='string' || args.text.length>50000) fail('text must be a string up to 50k characters');
   if(!args.text.trim() && (!args.images || !args.images.length) && !args.use_attached) fail('Provide text, images, or use_attached=true');
   if(args.use_attached && args.images?.length) fail('Cannot mix images with use_attached in one request');
-  const prev=arguments.length>=4 ? arguments[3] : await load();
+  const prev=previous===undefined?await load():previous;
   if(prev && ['pending','sending','uncertain','preparing'].includes(prev.status)) fail('Previous request is still pending/uncertain; read/status it before sending again');
   const payloads=await imagePayloads(args.images||[]);
   await page.locator('#prompt-textarea, [data-testid="composer-text-input"], [role="textbox"][aria-label="Ask ChatGPT"]').first().waitFor({state:'attached',timeout:20000});
   const snap=await chatSnapshot(page);
   if(snap.generating) fail('ChatGPT is still responding to another message; wait before sending');
-  const draft=await page.evaluate(() => ({
-    text:(document.querySelector('[role="textbox"][aria-label="Ask ChatGPT"],#prompt-textarea,[data-testid="composer-text-input"]')?.innerText||'').trim()
-  }));
-  if(draft.text) fail('Composer contains an existing text draft; resolve it manually before sending');
+  const editor=await getComposer(page);
+  if(await composerText(editor)){
+    if(url!=='https://chatgpt.com/'||!marker)fail('Composer contains an existing text draft; resolve it manually before sending');
+    await recoverCompletedLandingDraft(page,'chatgpt-bridge-new:'+marker,url,editor);
+  }
   const attached=await visibleAttachments(page);
   if(args.use_attached) {
     if(!attached.length) fail('use_attached=true but no ready attachments exist in active chat');
@@ -617,6 +685,7 @@ async function sendRequest(page,args,url,previous) {
     imageCount:payloads.length+attached.length,attachedNames:attached,
     expectedNames:[...attached,...payloads.map(p=>p.name)],
     expectedTextDigest:args.text.trim()?textDigest(args.text):null,
+    expectedRawTextDigest:args.text?rawDraftDigest(args.text):null,
     expectedTextPreview:args.text.trim()?normalizedText(args.text).slice(0,128):null,
     dispatchAttempted:false,checkedAt:now()};
   await save(state);
@@ -806,7 +875,7 @@ async function main({action,args}) {
         return;
       }
       // First user message also creates the new conversation.
-      state=await sendRequest(page,args,'https://chatgpt.com/',null);
+      state=await sendRequest(page,args,'https://chatgpt.com/',null,active.pending_new_marker);
       if(state.status!=='pending'){
         emit({...visible(state,'new_chat'),success:false,...info()});return;
       }
@@ -856,7 +925,7 @@ async function main({action,args}) {
       await getPage(browser,url,['ask','send'].includes(action));
     if(!page) {emit({success:true,...visible(state,action),...info(),note:'Conversation tab closed; reopen it to refresh pending state'});return;}
     if(['ask','send'].includes(action)) {
-      state=await sendRequest(page,args,url,state);
+      state=await sendRequest(page,args,url,state,newPending?active.pending_new_marker:null);
       if(state.status==='pending' && newPending)
         ({state,active}=await finalizeNewChat(page,active,state));
       if(state.status!=='pending'||action==='send'){
@@ -919,4 +988,4 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     });
 }
 
-export {err,matchesObservedUser,matchesAttachmentChips,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
+export {recoverCompletedLandingDraft,err,matchesObservedUser,matchesAttachmentChips,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
