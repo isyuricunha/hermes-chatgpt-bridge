@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.1.6 (2026-12-03)
+
+### Bug Fixes
+
+- **drafts**: Recover proven submitted drafts on bridge-owned landing tabs
+  ([`25f6928`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/25f6928b883643563edf753957793792919a1ae5))
+
+
 ## v1.1.5 (2026-12-03)
 
 ### Bug Fixes
