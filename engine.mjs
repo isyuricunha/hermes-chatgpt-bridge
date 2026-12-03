@@ -513,10 +513,25 @@ async function typeAndSend(page,text,onDispatch,options={}) {
     if(await send.isDisabled()) fail('Send button remained disabled (attachment still processing?)');
  });
  // Recheck immediately before dispatch to catch UI edits or stale DOM swaps.
- if(text && await composerText(editor)!==text) fail('Composer changed before Send; NOT SENT');
+ if(await composerText(editor)!==text) fail('Composer changed before Send; NOT SENT');
+ const checkAttachments=async()=>{
+   if(!Array.isArray(options.expectedNames))return;
+   const actual=await visibleAttachments(page);
+   const expected=[...options.expectedNames].sort();
+   if(JSON.stringify([...actual].sort())!==JSON.stringify(expected))
+     fail('Composer attachment set changed before Send; NOT SENT');
+ };
+ await checkAttachments();
+ const expectedUrl=options.expectedUrl||page.url();
+ if(page.url()!==expectedUrl)fail('Conversation navigation changed before Send; NOT SENT');
  // Avoid Wayland Playwright click hang; record intent BEFORE the single DOM click.
  if(onDispatch) await onDispatch();
- const enabled=await send.evaluate(b=>{if(b.disabled||b.getAttribute('aria-disabled')==='true')return false;b.click();return true;});
+ if(await composerText(editor)!==text)fail('Composer changed while dispatch was being persisted; NOT SENT');
+ await checkAttachments();
+ const enabled=await send.evaluate((b,expected)=>{
+   if(location.href!==expected||b.disabled||b.getAttribute('aria-disabled')==='true'||!b.isConnected)return false;
+   b.click();return true;
+ },expectedUrl);
  if(!enabled) fail('Send button disabled at dispatch time');
 }
 
@@ -541,6 +556,7 @@ async function sendRequest(page,args,url,previous) {
   } else if(attached.length) {
     fail('Composer has pre-attached files. Send intentionally with use_attached=true or clear manually');
   }
+  const initialPageUrl=page.url();
   const state={request_id:crypto.randomUUID(),conversation_url:url,status:'preparing',createdAt:now(),
     baselineUsers:snap.users??0,baselineAssistants:snap.assistants??0,baselineTurnKey:snap.lastTurnKey||null,
     imageCount:payloads.length+attached.length,attachedNames:attached,
@@ -556,7 +572,7 @@ async function sendRequest(page,args,url,previous) {
       if(current.length!==attached.length || attached.some((name,i)=>name!==current[i]))
         fail('Composer attachments changed before sending; no submission performed');
     }
-    await typeAndSend(page,args.text,async()=>{state.status='sending';state.dispatchAttempted=true;await save(state);});
+    await typeAndSend(page,args.text,async()=>{state.status='sending';state.dispatchAttempted=true;await save(state);},{expectedNames:state.expectedNames,expectedUrl:initialPageUrl});
     try {
       const observed=await chatSnapshot(page);
       if(observed.mode==='turns' && observed.lastTurnKey!==state.baselineTurnKey && observed.lastHasUser) {

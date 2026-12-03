@@ -217,6 +217,7 @@ async function dispatch(page,args,rec,project) {
  const attachments=await hasPrepared(page);
  if(args.use_attached) {
    if(!attachments.length)fail('use_attached=true but no composer attachments are ready');
+   if(attachments.length>20)fail('Too many pre-attached files');
  }else if(attachments.length)fail('Composer has attachments; use_attached=true is required');
  if(!args.text.trim()&&!imageData.length&&!attachments.length)fail('Provide text or image attachments');
  const snap=await chatSnapshot(page);
@@ -229,6 +230,7 @@ async function dispatch(page,args,rec,project) {
  if(draft && !(recoverOwnDraft &&
    (draft===args.text || (draft.length>=32 && args.text.startsWith(draft)))))
      fail('Composer contains a foreign text draft; no message sent');
+ const initialPageUrl=page.url();
  const state={route_key:rec.route_key,project_id:project.id,project_name:project.name,lane:rec.lane,
   request_id:crypto.randomUUID(),status:'preparing',createdAt:now(),conversation_id:rec.conversation_id||null,
   baselineTurnKey:snap.lastTurnKey||null,baselineUsers:snap.users??0,baselineAssistants:snap.assistants??0,
@@ -246,7 +248,7 @@ async function dispatch(page,args,rec,project) {
   }
   await typeAndSend(page,args.text,async()=>{
     state.status='sending';state.dispatchAttempted=true;await saveRoute(state)},
-    {recoverOwnDraft});
+    {recoverOwnDraft,expectedNames:state.expectedNames,expectedUrl:initialPageUrl});
   // Preserve receipt before attempting route materialization; never retry click.
   await page.waitForFunction(({pid,old})=>{
     const pat=new RegExp('^/g/'+pid+'(?:-[a-z0-9-]+)?/c/[0-9a-f-]{36}/?$','i');
