@@ -76,3 +76,21 @@ class WatcherLifecycleTests(unittest.TestCase):
         self.assertEqual(w.run_once(reader=reader,sender=self.sender),0)
         self.assertEqual(len(self.notifications),1)
         self.assertEqual(w.read(w.jobfile(self.req))["status"],"accepted")
+
+    def test_retired_leader_cannot_notify_after_poll(self):
+        w.write(w.ROOT/"epoch.json",{"token":"old"})
+        def reader(req):
+            w.write(w.ROOT/"epoch.json",{"token":"new"})
+            return self.result("completed")
+        self.assertEqual(w.run_once(reader=reader,sender=self.sender,epoch="old"),0)
+        self.assertFalse(self.notifications)
+        self.assertEqual(w.read(w.jobfile(self.req))["status"],"watching")
+        self.assertEqual(w.run_once(reader=lambda req:self.result("completed"),sender=self.sender,epoch="new"),1)
+
+    def test_stop_during_poll_cancels_pending_wake(self):
+        def reader(req):
+            w.cancel(self.key,"/stop")
+            return self.result("completed")
+        self.assertEqual(w.run_once(reader=reader,sender=self.sender),0)
+        self.assertFalse(self.notifications)
+        self.assertEqual(w.read(w.jobfile(self.req))["status"],"cancelled")

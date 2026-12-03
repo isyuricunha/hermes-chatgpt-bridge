@@ -195,13 +195,17 @@ def read_remote(req,sid):
     if p.returncode:raise RuntimeError("Read error code "+str(p.returncode))
     return json.loads(p.stdout.strip().splitlines()[-1])
 
-def run_once(reader=None,sender=None,now=None):
-    if not permitted():return 0
+def _is_leader(epoch):
+    return epoch is None or (read(ROOT/"epoch.json",{}) or {}).get("token")==epoch
+
+def run_once(reader=None,sender=None,now=None,epoch=None):
+    if not permitted() or not _is_leader(epoch):return 0
     read_fn=reader
     send_fn=sender or (lambda key,msg:CTX.inject_message(msg,role="tool",session_key=key))
     count=0
     for f in sorted((ROOT/"jobs").glob("*.json")):
         with serialized():
+            if not _is_leader(epoch):break
             j=read(f)
             if not j or j.get("status")!="watching":continue
             req=j["request_id"];key=j["key"]
@@ -230,7 +234,7 @@ def run_once(reader=None,sender=None,now=None):
                 with serialized():
                     current=read(f)
                     if not current or current.get("status")!="watching":continue
-                    if not permitted():continue
+                    if not permitted() or not _is_leader(epoch):continue
                     if (time.time() if now is None else now)>current["expires"]:
                         current.update(status="expired");write(f,current);continue
                     if (read(stopfile(key),{}) or {}).get("at",0)>=current["created"]:
@@ -311,7 +315,7 @@ def _loop(epoch,registered_ns):
             if not _claim_leadership(epoch,registered_ns):return
             claimed=True
         if (read(ROOT/"epoch.json",{}) or {}).get("token")!=epoch:return
-        try:run_once()
+        try:run_once(epoch=epoch)
         except Exception:LOG.exception("Reply watcher loop failed")
 
 def start(ctx):
