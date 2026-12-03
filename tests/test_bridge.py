@@ -71,8 +71,10 @@ class BridgeTests(unittest.TestCase):
     def test_watcher_permission_defaults_to_disabled(self):
         with patch.object(waiter,"_config_scalar",return_value=None):
             self.assertFalse(waiter.permitted())
-        with patch.object(waiter,"_config_scalar",return_value="true"):
+        with patch.object(waiter,"_config_scalar",return_value=True):
             self.assertTrue(waiter.permitted())
+        with patch.object(waiter,"_config_scalar",return_value="true"):
+            self.assertFalse(waiter.permitted())
     def test_cancel_only_matching_session(self):
         with tempfile.TemporaryDirectory() as d,patch.object(waiter,"ROOT",Path(d)):
             a,b="12345678-1234-4321-8123-123456789abc","22345678-1234-4321-8123-123456789abc"

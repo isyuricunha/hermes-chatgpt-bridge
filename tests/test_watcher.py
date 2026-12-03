@@ -104,3 +104,16 @@ class WatcherLifecycleTests(unittest.TestCase):
             w.write(target,{"bad":object()})
         self.assertEqual(w.read(target),{"old":True})
         self.assertEqual(list(target.parent.glob(".atomic.json.*")),[])
+
+    def test_native_config_requires_the_correct_profile(self):
+        import sys
+        constants=types.ModuleType("hermes_constants")
+        constants.get_hermes_home=lambda:self.base
+        config=types.ModuleType("hermes_cli.config")
+        config.load_config_readonly=lambda:{"browser":{"cdp_url":"http://localhost:9222"}}
+        with patch.dict(sys.modules,{"hermes_constants":constants,"hermes_cli.config":config}):
+            self.assertEqual(w._config_scalar("browser","cdp_url"),"http://localhost:9222")
+            self.assertIsNone(w._config_scalar("plugins","entries"))
+            constants.get_hermes_home=lambda:self.base/"other"
+            with self.assertRaisesRegex(RuntimeError,"profile mismatch"):
+                w._config_scalar("browser","cdp_url")

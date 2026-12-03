@@ -86,8 +86,11 @@ def _error(message: str) -> str:
 
 def _config() -> tuple[str, str, list[str]]:
     try:
-        from hermes_cli.config import read_raw_config
-        conf = read_raw_config()
+        try:
+            from hermes_cli.config import load_config_readonly as read_config
+        except ImportError:
+            from hermes_cli.config import read_raw_config as read_config
+        conf = read_config()
     except ImportError:
         import yaml
         conf = yaml.safe_load((HERMES_HOME / "config.yaml").read_text(encoding="utf8"))

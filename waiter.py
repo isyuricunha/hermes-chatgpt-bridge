@@ -3,6 +3,7 @@ Never sends a ChatGPT prompt. Fail-closed on unknown session identity.
 """
 from __future__ import annotations
 from contextlib import contextmanager
+from contextvars import copy_context
 from pathlib import Path
 import fcntl, hashlib, json, logging, os, subprocess, threading, time, uuid
 
@@ -46,38 +47,27 @@ def serialized():
         finally:fcntl.flock(f,fcntl.LOCK_UN)
 
 def _config_scalar(*keys):
-    """Strict, fail-closed extractor for two simple config.yaml scalar paths.
-
-    The Hermes runtime may ship ruamel while probes have PyYAML (or vice versa).
-    Keep the watcher read-only and avoid depending on either parser here.
-    No YAML aliases, sequences or duplicate scalar paths are accepted.
-    """
-    stack=[]
-    found=[]
-    for raw in (BASE/"config.yaml").read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):continue
-        indent=len(raw)-len(raw.lstrip(" "))
-        if "\t" in raw[:indent]:raise ValueError("Tab indentation unsupported")
-        line=raw.strip()
-        if ":" not in line:continue
-        name,_,value=line.partition(":")
-        name=name.strip()
-        if not name or name.startswith("-") or any(c in name for c in "{}[]!&*"):continue
-        while stack and indent<=stack[-1][0]:stack.pop()
-        keypath=tuple([x[1] for x in stack]+[name.strip("'\"")])
-        value=value.strip()
-        if value and keypath==keys:
-            scalar=value.split(" #",1)[0].strip().strip("'\"")
-            found.append(scalar)
-        if not value:stack.append((indent,name.strip("'\"")))
-    return found[0] if len(found)==1 else None
+    # Use Hermes' effective, profile-scoped config; never interpret partial
+    # YAML ourselves. Background workers inherit the registration context.
+    from hermes_constants import get_hermes_home
+    if Path(get_hermes_home())!=BASE:
+        raise RuntimeError("Watcher configuration profile mismatch")
+    try:
+        from hermes_cli.config import load_config_readonly as read_config
+    except ImportError:
+        from hermes_cli.config import read_raw_config as read_config
+    value=read_config()
+    for key in keys:
+        if not isinstance(value,dict):return None
+        value=value.get(key)
+    return value
 
 def permitted():
     try:
-        return (_config_scalar("plugins","entries","chatgpt-bridge",
-                               "allow_gateway_injection") or "").lower()=="true"
+        return _config_scalar("plugins","entries","chatgpt-bridge",
+                              "allow_gateway_injection") is True
     except Exception:
-        LOG.warning("Cannot verify chatgpt-bridge gateway injection permission",exc_info=True)
+        LOG.warning("Cannot verify chatgpt-bridge gateway injection permission")
         return False
 
 def gateway():
@@ -184,7 +174,7 @@ def read_remote(req,sid):
     try:
         cdp=_config_scalar("browser","cdp_url")
     except Exception:cdp=None
-    if not cdp:raise RuntimeError("CDP not configured")
+    if not isinstance(cdp,str) or not cdp.strip():raise RuntimeError("CDP not configured")
     env={"HOME":str(Path.home()),"PATH":os.environ.get("PATH","/usr/bin:/bin"),
          "HERMES_HOME":str(BASE),"HERMES_CHATGPT_DATA_DIR":str(DATA),
          "HERMES_CHATGPT_SESSION_ID":sid,
@@ -330,7 +320,8 @@ def start(ctx):
     # Immediate claim when a gateway is present; otherwise defer until it
     # becomes available. Standalone Plugin Doctor never steals leadership.
     _claim_leadership(EPOCH,registered_ns)
-    WORKER=threading.Thread(target=_loop,args=(EPOCH,registered_ns),
+    context=copy_context()
+    WORKER=threading.Thread(target=context.run,args=(_loop,EPOCH,registered_ns),
                             daemon=True,name="chatgpt-bridge-watch")
     WORKER.start()
 
