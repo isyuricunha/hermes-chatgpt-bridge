@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 from pathlib import Path
 import shutil
@@ -109,17 +110,25 @@ def _config() -> tuple[str, str, list[str]]:
 def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
     if _hermes_home() != HERMES_HOME:
         return _error("Bridge instance does not belong to the active Hermes profile")
-    values = args or {}
+    if not isinstance(args, dict):
+        return _error("Arguments must be a JSON object")
+    values = args
+    if set(values) - set(TOOL_SCHEMA["parameters"]["properties"]):
+        return _error("Unknown chatgpt_chat argument")
+    if session_id is not None and (not isinstance(session_id, str) or not 0 < len(session_id) <= 512 or re.search(r"[\x00-\x1f]", session_id)):
+        return _error("Invalid Hermes session context")
     action = values.get("action")
-    if action not in {"ask", "send", "read", "status", "watch", "new_chat", "switch_chat", "list_projects", "bind_project", "unbind_project"}:
+    if not isinstance(action, str) or action not in {"ask", "send", "read", "status", "watch", "new_chat", "switch_chat", "list_projects", "bind_project", "unbind_project"}:
         return _error("Invalid chatgpt_chat action")
     for key in ("project", "project_id", "route"):
         if key in values and (not isinstance(values[key], str) or not values[key].strip()):
             return _error(f"{key} must be a nonempty string")
     if len(values.get("project", "")) > 120 or len(values.get("route", "")) > 100:
         return _error("Project/route name exceeds its allowed length")
-    if "session_id" in values:
-        return _error("session_id comes from Hermes tool context, not tool arguments")
+    if "project_id" in values and not re.fullmatch(r"g-p-[a-f0-9]{32}", values["project_id"]):
+        return _error("Invalid project_id")
+    if "request_id" in values and (not isinstance(values["request_id"], str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", values["request_id"])):
+        return _error("Invalid request_id")
     if action == "watch" and not session_id:
         return _error("watch requires Hermes session context")
     if action == "bind_project":
@@ -135,7 +144,6 @@ def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
             return _error("list_projects does not accept other parameters")
     elif action == "switch_chat":
 
-        import re
         cid=values.get("conversation_id")
         if not isinstance(cid,str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",cid):
             return _error("switch_chat requires a conversation_id UUID")

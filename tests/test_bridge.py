@@ -17,7 +17,7 @@ bridge=load("bridge_under_test","__init__.py")
 waiter=load("waiter_under_test","waiter.py")
 class BridgeTests(unittest.TestCase):
     def test_reject_invalid_requests_before_execution(self):
-        cases=[{},{"action":"ask"},{"action":"watch"},{"action":"bind_project","project":"Example"},
+        cases=[None, [], {"action":[]}, {"action":"ask","unexpected":True}, {"action":"status","request_id":"../escape"}, {"action":"bind_project","project_id":"invalid"}, {},{"action":"ask"},{"action":"watch"},{"action":"bind_project","project":"Example"},
                {"action":"ask","text":"x","images":["a"],"use_attached":True},
                {"action":"list_projects","text":"x"},{"action":"switch_chat","conversation_id":"invalid"},
                {"action":"ask","text":"x","session_id":"forged"}]
@@ -25,6 +25,8 @@ class BridgeTests(unittest.TestCase):
             for args in cases:
                 with self.subTest(args=args):
                     self.assertFalse(json.loads(bridge.handle(args))["success"])
+            self.assertFalse(json.loads(bridge.handle({"action":"status"}, session_id=""))["success"])
+            self.assertFalse(json.loads(bridge.handle({"action":"status"}, session_id="bad\x00session"))["success"])
             run.assert_not_called()
     def test_config_external_precedence_and_legacy_fallback(self):
         with tempfile.TemporaryDirectory() as d:
