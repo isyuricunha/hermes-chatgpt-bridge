@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import {dataDir} from './state_path.mjs';
 import {fileLock} from './file_lock.mjs';
+import {atomicJson} from './atomic_json.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
@@ -28,11 +29,7 @@ export async function loadSessionBinding(sessionId){
  return data;
 }
 async function saveBinding(sessionId,value){
- await fs.mkdir(ROOT,{recursive:true,mode:0o700});
- const file=bindingPath(sessionId);
- const temp=file+'.tmp-'+crypto.randomUUID();
- await fs.writeFile(temp,JSON.stringify({...value,session_hash:hash(sessionId),updated_at:now()}),{mode:0o600});
- await fs.rename(temp,file);
+ await atomicJson(bindingPath(sessionId),{...value,session_hash:hash(sessionId),updated_at:now()});
 }
 async function mutex(sessionId) {
  return fileLock(path.join(ROOT,'locks',hash(sessionId)),

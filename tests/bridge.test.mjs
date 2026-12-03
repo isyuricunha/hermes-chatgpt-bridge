@@ -245,3 +245,16 @@ test('browser errors redact configured endpoint and credential components',async
   if(previous===undefined)delete process.env.BROWSER_CDP_URL;else process.env.BROWSER_CDP_URL=previous;
  }
 });
+
+test('atomic JSON writes preserve old records and remove failed temporary files',async()=>{
+ const {atomicJson}=await import('../atomic_json.mjs');
+ const root=path.join(tmp,'atomic-test'),file=path.join(root,'record.json');
+ await atomicJson(file,{old:true});
+ assert.equal((await fs.stat(file)).mode&0o777,0o600);
+ const cyclic={};cyclic.self=cyclic;
+ await assert.rejects(atomicJson(file,cyclic),/circular/i);
+ assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{old:true});
+ assert.deepEqual(await fs.readdir(root),['record.json']);
+ await atomicJson(file,{new:true});
+ assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{new:true});
+});

@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
+import {atomicJson as atomic} from './atomic_json.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
 import {err,chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
@@ -31,12 +32,6 @@ const chatIdFromPath=(raw,pid)=>{
 const unique=(arr)=>[...new Set(arr)];
 async function readJson(file,fallback=null){
  try{return JSON.parse(await fs.readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return fallback;throw e}
-}
-async function atomic(file,value){
- await fs.mkdir(path.dirname(file),{recursive:true,mode:0o700});
- const tmp=file+'.'+crypto.randomUUID()+'.tmp';
- await fs.writeFile(tmp,JSON.stringify(value),{mode:0o600});
- await fs.rename(tmp,file);
 }
 const routeKey=(pid,lane)=>pid+'--'+shortHash(fold(lane));
 const routePath=(key)=>path.join(ROUTES,key+'.json');

@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
+import {atomicJson as storeJson} from './atomic_json.mjs';
 
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
 const fail = msg => { throw new Error(msg); };
@@ -114,12 +115,6 @@ function conversationId(url) {
   if(!validId(id)) fail('ChatGPT conversation ID is not a valid UUID');
   return id;
 }
-async function storeJson(file, obj) {
-  await fs.mkdir(path.dirname(file),{recursive:true,mode:0o700});
-  const temp=file+'.tmp-'+crypto.randomUUID();
-  await fs.writeFile(temp, JSON.stringify(obj),{mode:0o600});
-  await fs.rename(temp,file);
-}
 async function activeState(defaultUrl) {
   try {
     const a=JSON.parse(await fs.readFile(activeFile,'utf8'));
@@ -169,11 +164,7 @@ async function preserveConversation(active,state) {
   await storeJson(path.join(STORE,'conversations',active.active_conversation_id+'.json'),state);
 }
 async function save(obj) {
-  await fs.mkdir(STORE,{recursive:true,mode:0o700});
-  const dest = path.join(STORE, 'latest.json');
-  const temp = path.join(STORE, '.latest-' + crypto.randomUUID());
-  await fs.writeFile(temp, JSON.stringify(obj),{mode:0o600});
-  await fs.rename(temp,dest);
+  await storeJson(path.join(STORE,'latest.json'),obj);
   if(obj.conversation_url && normalizeUrl(obj.conversation_url)) {
     const id=conversationId(obj.conversation_url);
     await storeJson(path.join(STORE,'conversations',id+'.json'),obj);
