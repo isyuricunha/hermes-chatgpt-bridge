@@ -163,3 +163,12 @@ test('first-send recovery finds the marked Project chat without reusing it for c
  await assert.rejects(getProjectChat(b,{id:pid,name:'Example'},null,true,route),/new page/);
  assert.equal(await getProjectChat(b,{id:'g-p-'+'b'.repeat(32),name:'Other'},null,false,route),null);
 });
+
+test('fresh conversations do not recover tabs carrying older marker generations',async()=>{
+ const {getProjectChat}=await import('../project_router.mjs');
+ const previous=crypto.randomUUID(),current=crypto.randomUUID();
+ const page={isClosed:()=>false,url:()=>('https://chatgpt.com/g/'+pid+'/c/'+cid),evaluate:async()=>('chatgpt-bridge-v07:'+previous)};
+ const browser={contexts:()=>[{pages:()=>[page]}]};
+ assert.equal(await getProjectChat(browser,{id:pid,name:'Example'},null,false,current),null);
+ assert.equal(await getProjectChat(browser,{id:pid,name:'Example'},null,false,previous),page);
+});

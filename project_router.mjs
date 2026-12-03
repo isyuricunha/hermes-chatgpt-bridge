@@ -235,7 +235,7 @@ async function dispatch(page,args,rec,project) {
   expectedTextDigest:args.text.trim()?digest(tidy(args.text)):null,
   expectedTextPreview:args.text.trim()?tidy(args.text).slice(0,128):null,
   expectedNames:[...attachments,...imageData.map(x=>x.name)],
-  dispatchAttempted:false,imageCount:attachments.length+imageData.length};
+  dispatchAttempted:false,imageCount:attachments.length+imageData.length,pending_marker:rec.pending_marker||null};
  await saveRoute(state);
  try{
   if(imageData.length)await attachImages(page,imageData);
@@ -319,7 +319,7 @@ async function detachedRecovery(browser,rec,project){
 }
 async function readRoute(browser,rec,project,action){
  if(!rec.request_id)return rec;
- const page=await getProjectChat(browser,project,rec.conversation_id,false,rec.route_key);
+ const page=await getProjectChat(browser,project,rec.conversation_id,false,rec.pending_marker||rec.route_key);
  if(page && !rec.conversation_id){
    const id=chatIdFromPath(page.url(),project.id);
    if(id){rec={...rec,conversation_id:id};await saveRoute(rec)}
@@ -417,7 +417,7 @@ export async function runRouted({action,args,cdp}) {
   if(action==='new_chat'){
     if(!canSend(record))fail('Cannot create a new chat while this route is pending/uncertain');
     record={route_key:key,project_id:project.id,project_name:project.name,lane:effectiveLane,
-      conversation_id:null,status:'awaiting_first_message'};
+      conversation_id:null,status:'awaiting_first_message',pending_marker:crypto.randomUUID()};
     await saveRoute(record);
     if(!args.text&&!args.images?.length){
       process.stdout.write(JSON.stringify({...show(record,action,project),note:'Next ask/send creates a chat inside the Project'})+'\n');return;
@@ -426,7 +426,11 @@ export async function runRouted({action,args,cdp}) {
   if(!['ask','send','new_chat'].includes(action))fail('Unsupported routed operation');
   if(!canSend(record))fail('Previous project request still pending/uncertain; read before sending');
   const fresh=!record.conversation_id;
-  const page=await getProjectChat(b,project,record.conversation_id,fresh,key);
+  if(fresh&&!record.pending_marker){
+    record={...record,pending_marker:crypto.randomUUID()};
+    await saveRoute(record);
+  }
+  const page=await getProjectChat(b,project,record.conversation_id,fresh,record.pending_marker||key);
   record=await dispatch(page,{text:args.text||'',images:args.images||[],use_attached:!!args.use_attached},record,project);
   if(record.status!=='pending'||action==='send'){
    process.stdout.write(JSON.stringify(show(record,action,project))+'\n');return;
