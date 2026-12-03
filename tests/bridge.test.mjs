@@ -258,3 +258,13 @@ test('atomic JSON writes preserve old records and remove failed temporary files'
  await atomicJson(file,{new:true});
  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{new:true});
 });
+
+test('project name selection is exact, rejects ambiguous current labels, and deduplicates repeated rows',async()=>{
+ const {selectProjectByName}=await import('../project_router.mjs');
+ const other='g-p-'+'b'.repeat(32);
+ const rows=[{id:pid,name:'Example'},{id:other,name:'Example renamed'}];
+ assert.equal(selectProjectByName(rows,' example ').id,pid);
+ assert.equal(selectProjectByName([...rows,rows[0]],'Example').id,pid);
+ assert.throws(()=>selectProjectByName(rows,'Examp'),/not found/);
+ assert.throws(()=>selectProjectByName([...rows,{id:other,name:'EXAMPLE'}],'Example'),/Ambiguous/);
+});

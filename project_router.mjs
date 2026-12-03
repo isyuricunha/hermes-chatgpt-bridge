@@ -132,6 +132,29 @@ async function discover(browser) {
  await atomic(path.join(ROUTES,'projects.json'),{projects:confirmed,updated_at:now()});
  return confirmed;
 }
+async function freshProjectRows(browser){
+ const context=browser.contexts()[0];
+ if(!context)fail('No authenticated browser context');
+ const page=await context.newPage();
+ try{
+  await page.goto('https://chatgpt.com/',{waitUntil:'domcontentloaded',timeout:25000});
+  if(new URL(page.url()).origin!=='https://chatgpt.com')fail('Project discovery redirected outside ChatGPT');
+  await page.locator('button[aria-label="Add new project"]').first().waitFor({state:'attached',timeout:20000});
+  const rows=await page.locator('[data-app-action-sidebar-project-id]').evaluateAll(nodes=>nodes.map(node=>({
+    id:node.getAttribute('data-app-action-sidebar-project-id'),
+    name:node.getAttribute('data-app-action-sidebar-project-label')
+  })));
+  return rows.filter(row=>projectId(row.id)&&typeof row.name==='string'&&tidy(row.name));
+ }finally{await page.close().catch(()=>{})}
+}
+function selectProjectByName(rows,name){
+ const matches=rows.filter(p=>fold(p.name)===fold(name));
+ const ids=unique(matches.map(p=>p.id));
+ if(ids.length!==1)fail(ids.length?'Ambiguous project name; use project_id':
+   'Project name not found in current authenticated UI. Open the Project or specify its project_id; never guess.');
+ return matches.find(p=>p.id===ids[0]);
+}
+export {selectProjectByName};
 async function resolveProject(browser,args){
  if(args.project_id && !projectId(args.project_id))fail('project_id must be a verified g-p-* ID');
  if(args.project && (typeof args.project!=='string'||!tidy(args.project)||args.project.length>120))
@@ -139,19 +162,14 @@ async function resolveProject(browser,args){
  if(!args.project&&!args.project_id)fail('Project mode requires project or project_id');
  if(args.project_id){
   const cache=await readJson(path.join(ROUTES,'projects.json'),{projects:[]});
-  const p=(cache.projects||[]).find(x=>x.id===args.project_id)||await inspectProject(browser,args.project_id);
+  const p=(!args.project&&(cache.projects||[]).find(x=>x.id===args.project_id))||await inspectProject(browser,args.project_id);
   if(args.project&&fold(p.name)!==fold(args.project))fail('Project name does not match project_id');
   return p;
  }
- const saved=await readJson(path.join(ROUTES,'projects.json'),{projects:[]});
- let matches=(saved.projects||[]).filter(p=>fold(p.name)===fold(args.project));
- if(matches.length===0){
-   const projects=await discover(browser);
-   matches=projects.filter(p=>fold(p.name)===fold(args.project));
- }
- if(matches.length!==1)fail(matches.length?'Ambiguous project name; use project_id':
-   'Project name not found in authenticated UI. Open a chat from that Project or specify its project_id; never guess.');
- return matches[0];
+ const selected=selectProjectByName(await freshProjectRows(browser),args.project);
+ const verified=await inspectProject(browser,selected.id);
+ if(fold(verified.name)!==fold(args.project))fail('Project name changed during discovery; retry explicitly');
+ return verified;
 }
 async function getProjectChat(browser,project,conversationId,create=false,routeKeyValue='') {
  const ctx=browser.contexts()[0];if(!ctx)fail('No browser context');
