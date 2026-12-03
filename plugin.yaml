@@ -1,0 +1,10 @@
+name: chatgpt-bridge
+version: "1.1.0"
+description: "Hermes ChatGPT bridge with verified Project routing, isolated parallel task lanes, images, and conservative receipt recovery."
+author: "Ella Mizuki"
+provides_tools:
+  - chatgpt_chat
+provides_hooks:
+  - pre_gateway_dispatch
+  - agent_loop_stopped
+  - on_session_reset

@@ -1,0 +1,110 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'bridge-test-'));
+const allowed=path.join(tmp,'allowed');
+await fs.mkdir(allowed);
+process.env.HOME=tmp;
+process.env.HERMES_HOME=path.join(tmp,"profile");
+delete process.env.HERMES_CHATGPT_DATA_DIR;
+process.env.CHATGPT_IMAGE_ROOTS=JSON.stringify([allowed]);
+const {imagePayloads,visible}=await import('../engine.mjs');
+const {routeKey,routePath,chatIdFromPath,saveRoute,readJson,lock}=await import('../project_router.mjs');
+const {loadSessionBinding}=await import('../session_binding.mjs');
+const pid='g-p-'+'a'.repeat(32);
+const cid='12345678-1234-4321-8123-123456789abc';
+after(async()=>fs.rm(tmp,{recursive:true,force:true}));
+test('completed responses omit error and status omits response text',()=>{
+ const state={status:'completed',request_id:cid,response:'ok'};
+ assert.equal(visible(state,'read').response,'ok');
+ assert.equal('error' in visible(state,'read'),false);
+ assert.equal('response' in visible(state,'status'),false);
+});
+test('uncertain recovery and pending hints remain visible',()=>{
+ assert.equal(visible({status:'completed',recoveredFromUncertain:true},'read').recovered_from_uncertain,true);
+ assert.match(visible({status:'pending'},'status').hint,/do not resend/);
+});
+test('project URL must match exact verified project and origin',()=>{
+ const url='https://chatgpt.com/g/'+pid+'/c/'+cid;
+ assert.equal(chatIdFromPath(url,pid),cid);
+ assert.equal(chatIdFromPath(url,'g-p-'+'b'.repeat(32)),null);
+ assert.equal(chatIdFromPath(url+'?x=1',pid),null);
+ assert.equal(chatIdFromPath(url.replace('chatgpt.com','example.com'),pid),null);
+});
+test('route keys are deterministic, normalized and separated',()=>{
+ assert.equal(routeKey(pid,'Audit'),routeKey(pid,' audit '));
+ assert.notEqual(routeKey(pid,'Audit'),routeKey(pid,'Other'));
+ assert.notEqual(routeKey(pid,'Audit'),routeKey('g-p-'+'b'.repeat(32),'Audit'));
+});
+test('persisted route archives previous request and receipts',async()=>{
+ const key=routeKey(pid,'archive');
+ const r1=crypto.randomUUID(),r2=crypto.randomUUID();
+ await saveRoute({route_key:key,project_id:pid,lane:'archive',request_id:r1,conversation_id:cid,status:'completed',response:'first'});
+ await saveRoute({route_key:key,project_id:pid,lane:'archive',request_id:r2,conversation_id:cid,status:'pending'});
+ assert.equal((await readJson(routePath(key))).request_id,r2);
+ const dir=path.dirname(routePath(key));
+ assert.equal((await readJson(path.join(dir,'requests',r1+'.json'))).response,'first');
+ assert.equal((await readJson(path.join(dir,'receipts',r2+'.json'))).route_key,key);
+});
+test('same lane cannot lock twice but independent lanes can',async()=>{
+ const a=routeKey(pid,'lock-a'),b=routeKey(pid,'lock-b');
+ const release=await lock(a);
+ try{
+  await assert.rejects(lock(a),/already has/);
+  const other=await lock(b);await other();
+ }finally{await release();}
+ const again=await lock(a);await again();
+});
+test('missing session binding returns null',async()=>{
+ assert.equal(await loadSessionBinding('synthetic-test'),null);
+ assert.equal(await loadSessionBinding(''),null);
+});
+test('session binding rejects incorrect route',async()=>{
+ const sid='synthetic-session',hash=crypto.createHash('sha256').update(sid).digest('hex');
+ const dir=path.join(tmp,'profile','plugin-data','chatgpt-bridge','session-bindings');
+ await fs.mkdir(dir,{recursive:true});
+ const file=path.join(dir,hash+'.json');
+ await fs.writeFile(file,JSON.stringify({bound:true,session_hash:hash,project_id:pid,route:'wrong'}));
+ await assert.rejects(loadSessionBinding(sid),/Corrupt or mismatched/);
+ await fs.writeFile(file,JSON.stringify({bound:true,session_hash:hash,project_id:pid,route:'hermes-'+hash.slice(0,32)}));
+ assert.equal((await loadSessionBinding(sid)).project_id,pid);
+});
+test('image allowlist accepts approved images and blocks escapes and hidden paths',async()=>{
+ const inside=path.join(allowed,'sample.png'),outside=path.join(tmp,'outside.png');
+ await fs.writeFile(inside,Buffer.from('synthetic'));
+ await fs.writeFile(outside,Buffer.from('synthetic'));
+ assert.equal((await imagePayloads([inside]))[0].mimeType,'image/png');
+ await assert.rejects(imagePayloads([outside]),/outside allowed/);
+ const link=path.join(allowed,'link.png');await fs.symlink(outside,link);
+ await assert.rejects(imagePayloads([link]),/outside allowed/);
+ const hidden=path.join(allowed,'.private.png');await fs.writeFile(hidden,'x');
+ await assert.rejects(imagePayloads([hidden]),/Hidden/);
+ await assert.rejects(imagePayloads(['relative.png']),/absolute/);
+ const bad=path.join(allowed,'sample.txt');await fs.writeFile(bad,'x');
+ await assert.rejects(imagePayloads([bad]),/Only image/);
+});
+test('duplicate filenames and empty files are rejected',async()=>{
+ const one=path.join(allowed,'one'),two=path.join(allowed,'two');
+ await fs.mkdir(one);await fs.mkdir(two);
+ for(const dir of [one,two])await fs.writeFile(path.join(dir,'dup.jpg'),'x');
+ await assert.rejects(imagePayloads([path.join(one,'dup.jpg'),path.join(two,'dup.jpg')]),/unique/);
+ const empty=path.join(allowed,'empty.png');await fs.writeFile(empty,'');
+ await assert.rejects(imagePayloads([empty]),/Image size/);
+});
+
+test('state root follows named profiles and rejects conflicting legacy roots',async()=>{
+ const a=path.join(tmp,'profile-a'),b=path.join(tmp,'profile-b');
+ const resolve=(profile)=>spawnSync(process.execPath,['--input-type=module','-e',
+  'import {dataDir} from "./state_path.mjs";console.log(dataDir)'],
+  {cwd:new URL('..',import.meta.url),env:{...process.env,HERMES_HOME:profile},encoding:'utf8'});
+ assert.equal(resolve(a).stdout.trim(),path.join(a,'plugin-data','chatgpt-bridge'));
+ assert.equal(resolve(b).stdout.trim(),path.join(b,'plugin-data','chatgpt-bridge'));
+ await fs.mkdir(path.join(a,'chatgpt-bridge'),{recursive:true});
+ assert.equal(resolve(a).stdout.trim(),path.join(a,'chatgpt-bridge'));
+ await fs.mkdir(path.join(a,'plugin-data','chatgpt-bridge'),{recursive:true});
+ assert.notEqual(resolve(a).status,0);
+});

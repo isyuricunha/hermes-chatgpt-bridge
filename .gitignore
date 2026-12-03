@@ -1,0 +1,23 @@
+node_modules/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+settings.json
+*.log
+coverage/
+.pytest_cache/
+
+# Private runtime state (never distribute)
+.hermes/
+plugin-data/
+chatgpt-bridge/
+active.json
+latest.json
+conversations/
+routes-v07/
+session-bindings/
+waits-v09/
+*.sqlite*
+*.db
+*.jsonl

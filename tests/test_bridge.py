@@ -1,0 +1,71 @@
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import types
+import sys
+import unittest
+from unittest.mock import patch
+
+BASE=Path(__file__).resolve().parents[1]
+def load(name, filename):
+    spec=importlib.util.spec_from_file_location(name, BASE/filename)
+    mod=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+bridge=load("bridge_under_test","__init__.py")
+waiter=load("waiter_under_test","waiter.py")
+class BridgeTests(unittest.TestCase):
+    def test_reject_invalid_requests_before_execution(self):
+        cases=[{},{"action":"ask"},{"action":"watch"},{"action":"bind_project","project":"Example"},
+               {"action":"ask","text":"x","images":["a"],"use_attached":True},
+               {"action":"list_projects","text":"x"},{"action":"switch_chat","conversation_id":"invalid"},
+               {"action":"ask","text":"x","session_id":"forged"}]
+        with patch.object(bridge.subprocess,"run") as run:
+            for args in cases:
+                with self.subTest(args=args):
+                    self.assertFalse(json.loads(bridge.handle(args))["success"])
+            run.assert_not_called()
+    def test_config_external_precedence_and_legacy_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);external=root/"external.json";legacy=root/"legacy.json"
+            url="https://chatgpt.com/c/12345678-1234-4321-8123-123456789abc"
+            legacy.write_text(json.dumps({"conversation_url":url,"allowed_image_roots":[]}))
+            cfg=types.ModuleType("hermes_cli.config")
+            cfg.read_raw_config=lambda:{"browser":{"cdp_url":"http://127.0.0.1:9222"}}
+            with patch.dict(sys.modules,{"hermes_cli.config":cfg}),patch.object(bridge,"SETTINGS",external),patch.object(bridge,"LEGACY_SETTINGS",legacy),patch.object(bridge,"HERMES_HOME",Path.home()/".hermes"):
+                self.assertEqual(bridge._config()[2],[])
+                external.write_text(json.dumps({"conversation_url":url,"allowed_image_roots":[str(root)]}))
+                self.assertEqual(bridge._config()[2],[str(root)])
+                external.write_text(json.dumps({"conversation_url":url,"allowed_image_roots":["/"]}))
+                with self.assertRaises(ValueError):bridge._config()
+    def test_profile_storage_isolation_and_legacy_conflict(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            a,b=root/"a",root/"b"
+            self.assertEqual(bridge._data_dir(a),a/"plugin-data"/"chatgpt-bridge")
+            self.assertNotEqual(bridge._data_dir(a),bridge._data_dir(b))
+            legacy=a/"chatgpt-bridge"
+            legacy.mkdir(parents=True)
+            self.assertEqual(bridge._data_dir(a),legacy)
+            (a/"plugin-data"/"chatgpt-bridge").mkdir(parents=True)
+            with self.assertRaises(ValueError):bridge._data_dir(a)
+    def test_watcher_permission_defaults_to_disabled(self):
+        with patch.object(waiter,"_config_scalar",return_value=None):
+            self.assertFalse(waiter.permitted())
+        with patch.object(waiter,"_config_scalar",return_value="true"):
+            self.assertTrue(waiter.permitted())
+    def test_cancel_only_matching_session(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(waiter,"ROOT",Path(d)):
+            for req,key in [("a","one"),("b","two")]:
+                waiter.write(waiter.jobfile(req),{"status":"watching","key":key})
+            waiter.cancel("one","stop")
+            self.assertEqual(waiter.read(waiter.jobfile("a"))["status"],"cancelled")
+            self.assertEqual(waiter.read(waiter.jobfile("b"))["status"],"watching")
+    def test_manual_read_consumes_watch(self):
+        with tempfile.TemporaryDirectory() as d,patch.object(waiter,"ROOT",Path(d)):
+            req="12345678-1234-4321-8123-123456789abc"
+            waiter.write(waiter.jobfile(req),{"status":"watching"})
+            waiter.read_consumed({"request_id":req,"status":"completed"})
+            self.assertEqual(waiter.read(waiter.jobfile(req))["status"],"consumed")
+if __name__=="__main__":unittest.main()

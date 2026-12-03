@@ -1,0 +1,14 @@
+{
+  "name": "hermes-chatgpt-bridge",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}
