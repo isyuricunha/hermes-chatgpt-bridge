@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.1.3 (2026-12-03)
+
+### Bug Fixes
+
+- **discovery**: List current projects in a single authenticated sidebar snapshot
+  ([`0c80693`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/0c806938cbfdb04b2ed315e248206a60aecd5440))
+
+
 ## v1.1.2 (2026-12-03)
 
 ### Bug Fixes
