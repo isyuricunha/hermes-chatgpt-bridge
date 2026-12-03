@@ -217,7 +217,7 @@ def run_once(reader=None,sender=None,now=None):
                 j.update(status="cancelled",cancel_reason="Routing changed");write(f,j);continue
         try:
             answer=read_fn(req) if read_fn else read_remote(req,j["sid"])
-            if answer.get("request_id")!=req or answer.get("project_id")!=j["project_id"]:
+            if answer.get("request_id")!=req or answer.get("project_id")!=j["project_id"] or answer.get("route")!=j["route"]:
                 raise RuntimeError("Receipt mismatch in response")
             status=answer.get("status")
             if status=="completed":
@@ -230,6 +230,9 @@ def run_once(reader=None,sender=None,now=None):
                 with serialized():
                     current=read(f)
                     if not current or current.get("status")!="watching":continue
+                    if not permitted():continue
+                    if (time.time() if now is None else now)>current["expires"]:
+                        current.update(status="expired");write(f,current);continue
                     if (read(stopfile(key),{}) or {}).get("at",0)>=current["created"]:
                         current.update(status="cancelled");write(f,current);continue
                     # Re-check identity/busy AFTER polling and under the same lock as /stop.
