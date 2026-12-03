@@ -8,7 +8,7 @@ import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
-import {chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
+import {chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,matchesAttachmentChips,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
 
 const ROOT=dataDir;
 const ROUTES=path.join(ROOT,'routes-v07');
@@ -263,7 +263,7 @@ async function dispatch(page,args,rec,project) {
   try{
     const observed=await chatSnapshot(page,state);
     const matched=state.expectedTextDigest?matchesObservedUser(state,observed.lastUserText):
-      state.expectedNames.length>0 && state.expectedNames.every(name=>observed.lastUserText.includes(name));
+      matchesAttachmentChips(observed.lastUserText,state.expectedNames);
     if(observed.lastTurnKey&&observed.lastHasUser&&observed.lastTurnKey!==state.baselineTurnKey&&matched)
       state.activeTurnKey=observed.lastTurnKey;
   }catch{}

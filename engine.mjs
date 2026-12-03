@@ -32,6 +32,17 @@ const normalizedText = text => String(text||'').replace(/\s+/g,' ').trim();
 const textDigest = text => crypto.createHash('sha256').update(normalizedText(text)).digest('hex');
 // The UI may prefix authored text with known attachment chips. A prefix
 // alone is not proof of authorship: require the full persisted text digest.
+function matchesAttachmentChips(raw,names) {
+  if(!Array.isArray(names)||!names.length)return false;
+  let body=normalizedText(raw);
+  for(const filename of names){
+    const name=normalizedText(filename);
+    const at=body.indexOf(name);
+    if(!name||at<0)return false;
+    body=(body.slice(0,at)+' '+body.slice(at+name.length)).trim();
+  }
+  return /^(?:(?:Document|File|Image|PDF|Video|Audio|Documento|Arquivo|Imagem|Planilha|Spreadsheet|Text)\s*)*$/i.test(body);
+}
 function matchesObservedUser(state,raw) {
   const observed=normalizedText(raw);
   const matchesDigest=value=>state.expectedTextDigest===textDigest(value) ||
@@ -46,15 +57,7 @@ function matchesObservedUser(state,raw) {
     const needle=body===observed?preview:preview.normalize('NFKC');
     const pos=body.indexOf(needle);
     if(pos<=0||pos>300)continue;
-    let header=body.slice(0,pos).trim();
-    for(const filename of names){
-      const name=normalizedText(filename);
-      const at=header.indexOf(name);
-      if(!name||at<0){header=null;break;}
-      header=(header.slice(0,at)+' '+header.slice(at+name.length)).trim();
-    }
-    if(header!==null && /^(?:(?:Document|File|Image|PDF|Video|Audio|Documento|Arquivo|Imagem|Planilha|Spreadsheet|Text)\s*)*$/i.test(header) &&
-       matchesDigest(body.slice(pos)))return true;
+    if(matchesAttachmentChips(body.slice(0,pos),names) && matchesDigest(body.slice(pos)))return true;
   }
   return false;
 }
@@ -65,7 +68,8 @@ function verifiedSubmission(state,snap) {
   if(!newTurn)return false;
   if(state.expectedTextDigest)return matchesObservedUser(state,snap.lastUserText);
   // Image-only requests cannot be inferred from an unrelated new turn.
-  return snap.mode==='turns' && !!state.activeTurnKey && state.activeTurnKey===snap.lastTurnKey;
+  return snap.mode==='turns' && ((!!state.activeTurnKey && state.activeTurnKey===snap.lastTurnKey) ||
+    (state.dispatchAttempted===true && matchesAttachmentChips(snap.lastUserText,state.expectedNames)));
 }
 async function visibleAttachments(page) {
   return page.locator('button[aria-label^="Remove "]').evaluateAll(nodes=>
@@ -595,7 +599,7 @@ async function sendRequest(page,args,url,previous) {
       const observed=await chatSnapshot(page);
       if(observed.mode==='turns' && observed.lastTurnKey!==state.baselineTurnKey && observed.lastHasUser) {
         const matches=state.expectedTextDigest ? matchesObservedUser(state,observed.lastUserText) :
-          state.expectedNames.length>0 && state.expectedNames.every(name=>observed.lastUserText.includes(name));
+          matchesAttachmentChips(observed.lastUserText,state.expectedNames);
         if(matches) {state.activeTurnKey=observed.lastTurnKey;await save(state);}
       }
     } catch { /* navigation may briefly remove the turn */ }
@@ -882,4 +886,4 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     });
 }
 
-export {matchesObservedUser,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
+export {matchesObservedUser,matchesAttachmentChips,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};

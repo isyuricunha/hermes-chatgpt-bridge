@@ -105,3 +105,18 @@ test('real Chromium preserves multiline message contents',async()=>{
    'First line<div>Second line</div><div><br></div><div>Final line</div>');
  }finally{await page.close();}
 });
+
+test('image-only recovery requires the exact visible attachment chips in a new turn',async()=>{
+ const page=await fixture();
+ try{
+  await page.locator('#history').evaluate(el=>{
+   el.innerHTML='<section data-turn-key="before"><div class="group/user-message">Older</div></section><section data-turn-key="image"><div class="group/user-message">sample.png Image</div><div data-chatgpt-selection-message-id="a">Image response</div></section>';
+  });
+  const state={status:'pending',baselineTurnKey:'before',dispatchAttempted:true,expectedNames:['sample.png'],
+    lastSeenText:'Image response',stableSince:Date.now()-6000};
+  const result=await responseStatus(page,state,'read');
+  assert.equal(result.status,'completed');assert.equal(result.response,'Image response');
+  const mismatch=await responseStatus(page,{...state,expectedNames:['other.png']},'read');
+  assert.equal(mismatch.status,'uncertain');
+ }finally{await page.close();}
+});
