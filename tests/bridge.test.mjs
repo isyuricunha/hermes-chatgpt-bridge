@@ -139,3 +139,17 @@ test('request archive lookup validates identity and observes the latest locked s
   await assert.rejects(loadRouteRecord({key,project,lane,requestId:crypto.randomUUID()}),/Historical request/);
  }finally{await next();}
 });
+
+test('response identification requires complete text digest, not a matching prefix',async()=>{
+ const {matchesObservedUser,verifiedSubmission}=await import('../engine.mjs');
+ const text='A sufficiently long common prefix in two different messages, followed by the exact payload.';
+ const state={expectedTextDigest:crypto.createHash('sha256').update(text).digest('hex'),
+  expectedTextPreview:text.slice(0,40),expectedNames:['sample.md'],baselineTurnKey:'before',activeTurnKey:'after'};
+ assert.equal(matchesObservedUser(state,text),true);
+ assert.equal(matchesObservedUser(state,'sample.md Document '+text),true);
+ assert.equal(matchesObservedUser(state,'other.md Document '+text),false);
+ assert.equal(matchesObservedUser(state,text.slice(0,60)+' DIFFERENT'),false);
+ assert.equal(verifiedSubmission(state,{mode:'turns',lastHasUser:true,lastTurnKey:'after',lastUserText:'wrong'}),false);
+ assert.equal(verifiedSubmission(state,{mode:'turns',lastHasUser:true,lastTurnKey:'new-key',lastUserText:text}),true);
+ assert.equal(verifiedSubmission({...state,expectedTextDigest:null,activeTurnKey:null},{mode:'turns',lastHasUser:true,lastTurnKey:'new-key'}),false);
+});

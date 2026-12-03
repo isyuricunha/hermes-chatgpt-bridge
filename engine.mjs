@@ -30,20 +30,42 @@ const validId = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 const err = e => String(e?.message || e).slice(0,1500);
 const normalizedText = text => String(text||'').replace(/\s+/g,' ').trim();
 const textDigest = text => crypto.createHash('sha256').update(normalizedText(text)).digest('hex');
-function matchesUserWithAttachments(raw,prefix,files=[]) {
-  const text=normalizedText(raw),needle=normalizedText(prefix);
-  if(!needle)return false;
-  if(text.startsWith(needle))return true;
-  if(!Array.isArray(files)||!files.length)return false;
-  const pos=text.indexOf(needle);
-  if(pos<=0||pos>300)return false;
-  let header=text.slice(0,pos).trim();
-  for(const filename of files){
-    const name=normalizedText(filename);
-    if(!name||!header.includes(name))return false;
-    header=header.replace(name,' ').trim();
+// The UI may prefix authored text with known attachment chips. A prefix
+// alone is not proof of authorship: require the full persisted text digest.
+function matchesObservedUser(state,raw) {
+  const observed=normalizedText(raw);
+  const matchesDigest=value=>state.expectedTextDigest===textDigest(value) ||
+    state.expectedTextDigest===textDigest(String(value).normalize('NFKC'));
+  if(!state.expectedTextDigest)return false;
+  if(matchesDigest(observed))return true;
+  const names=state.expectedNames;
+  const preview=normalizedText(state.expectedTextPreview||'');
+  if(!preview||!Array.isArray(names)||!names.length)return false;
+  const variants=[observed,observed.normalize('NFKC')];
+  for(const body of variants){
+    const needle=body===observed?preview:preview.normalize('NFKC');
+    const pos=body.indexOf(needle);
+    if(pos<=0||pos>300)continue;
+    let header=body.slice(0,pos).trim();
+    for(const filename of names){
+      const name=normalizedText(filename);
+      const at=header.indexOf(name);
+      if(!name||at<0){header=null;break;}
+      header=(header.slice(0,at)+' '+header.slice(at+name.length)).trim();
+    }
+    if(header!==null && /^(?:(?:Document|File|Image|PDF|Video|Audio|Documento|Arquivo|Imagem|Planilha|Spreadsheet|Text)\s*)*$/i.test(header) &&
+       matchesDigest(body.slice(pos)))return true;
   }
-  return /^(?:(?:Document|File|Image|PDF|Video|Audio|Documento|Arquivo|Imagem|Planilha|Spreadsheet|Text)\s*)*$/i.test(header);
+  return false;
+}
+function verifiedSubmission(state,snap) {
+  const newTurn=snap.mode==='turns'
+    ? snap.lastHasUser && !!snap.lastTurnKey && snap.lastTurnKey!==state.baselineTurnKey
+    : (snap.users??0)>(state.baselineUsers??0);
+  if(!newTurn)return false;
+  if(state.expectedTextDigest)return matchesObservedUser(state,snap.lastUserText);
+  // Image-only requests cannot be inferred from an unrelated new turn.
+  return snap.mode==='turns' && !!state.activeTurnKey && state.activeTurnKey===snap.lastTurnKey;
 }
 async function visibleAttachments(page) {
   return page.locator('button[aria-label^="Remove "]').evaluateAll(nodes=>
@@ -356,35 +378,16 @@ async function ensureTargetMaterialized(page,state=null) {
 // On a timeout, a user message may already have been submitted successfully.
 // Read-only reconciliation requires a new turn plus matching user content.
 // Do not clear uncertainty merely because some assistant reply is visible.
-async function recoverUncertain(page,state) {
-  if(state?.status!=='uncertain' || !state?.dispatchAttempted) return state;
+async function recoverUncertain(page,state,{persist=true}={}) {
+  if(!['uncertain','sending'].includes(state?.status) || !state?.dispatchAttempted) return state;
   await ensureTargetMaterialized(page,state);
   const snap=await chatSnapshot(page,state);
-  const hasNewTurn=snap.mode==='turns'
-    ? (snap.lastHasUser && !!snap.lastTurnKey && snap.lastTurnKey!==state.baselineTurnKey)
-    : ((snap.users??0)>(state.baselineUsers??0));
-  if(!hasNewTurn) return state;
-  const observed=normalizedText(snap.lastUserText||'');
-  let matched=false;
-  if(state.expectedTextDigest) {
-    matched=textDigest(observed)===state.expectedTextDigest;
-    const preview=state.expectedTextPreview||'';
-    if(!matched && preview && matchesUserWithAttachments(observed,preview,state.expectedNames||[])) {
-      const names=state.expectedNames||[];
-      matched=preview.length>=40 || (names.length>0 && names.every(n=>observed.includes(n)));
-    }
-    if(!matched && state.activeTurnKey && snap.mode==='turns')
-      matched=state.activeTurnKey===snap.lastTurnKey && matchesUserWithAttachments(observed,preview,state.expectedNames||[]);
-  } else if(state.activeTurnKey && snap.mode==='turns') {
-    // No text: only trust the turn previously captured by this bridge.
-    matched=state.activeTurnKey===snap.lastTurnKey;
-  }
-  if(!matched) return state;
+  if(!verifiedSubmission(state,snap))return state;
   const result={...state,status:'pending',sentAt:state.sentAt||now(),
     activeTurnKey:snap.mode==='turns'?snap.lastTurnKey:state.activeTurnKey,
     recoveredFromUncertain:true,checkedAt:now()};
   delete result.error;
-  await save(result);
+  if(persist)await save(result);
   return result;
 }
 
@@ -395,17 +398,8 @@ async function responseStatus(page,state,mode) {
     if(snap.targetMissing || !snap.lastTurnKey || snap.lastTurnKey===state.baselineTurnKey || !snap.lastHasUser)
       return {...state,status:'pending',observedAssistant:false,checkedAt:now(),
         waitingForTurn:!!snap.targetMissing};
-    if(state.activeTurnKey && state.activeTurnKey!==snap.lastTurnKey) {
-      // ChatGPT may remount a turn with another DOM key after a long-chat reload.
-      // Only accept a different key when the original outbound text identifies
-      // this user turn, never simply because the newest assistant has replied.
-      const observed=normalizedText(snap.lastUserText||'');
-      const preview=normalizedText(state.expectedTextPreview||'');
-      const exact=!!state.expectedTextDigest && textDigest(observed)===state.expectedTextDigest;
-      const strong=preview.length>=40 && matchesUserWithAttachments(observed,preview,state.expectedNames||[]);
-      if(!exact && !strong)
-        return {...state,status:'uncertain',error:'Another conversation turn appeared after this request'};
-    }
+    if(!verifiedSubmission(state,snap))
+      return {...state,status:'uncertain',error:'Observed user turn does not match the dispatched request'};
     const common={...state,activeTurnKey:snap.lastTurnKey,waitingForTurn:false,checkedAt:now()};
     if(!snap.lastAssistant?.text.trim()) return {...common,status:'pending',observedAssistant:false};
     const body=snap.lastAssistant.text;
@@ -421,6 +415,8 @@ async function responseStatus(page,state,mode) {
   if(snap.users===0 && snap.assistants===0)
     return {...state,status:'pending',observedAssistant:false,waitingForTurn:true,checkedAt:now()};
   if(snap.users < state.baselineUsers+1) return {...state,status:'uncertain',error:'Sent message is not visible; cannot safely resend'};
+  if(!verifiedSubmission(state,snap))
+    return {...state,status:'uncertain',error:'Observed user message does not match the dispatched request'};
   if(snap.assistants < state.baselineAssistants+1 || !snap.lastAssistant || !snap.lastAssistant.text.trim())
     return {...state,status:'pending',observedAssistant:false,checkedAt:now()};
   const body=snap.lastAssistant.text;
@@ -564,7 +560,8 @@ async function sendRequest(page,args,url,previous) {
     try {
       const observed=await chatSnapshot(page);
       if(observed.mode==='turns' && observed.lastTurnKey!==state.baselineTurnKey && observed.lastHasUser) {
-        const matches=state.expectedTextDigest ? textDigest(observed.lastUserText)===state.expectedTextDigest : true;
+        const matches=state.expectedTextDigest ? matchesObservedUser(state,observed.lastUserText) :
+          state.expectedNames.length>0 && state.expectedNames.every(name=>observed.lastUserText.includes(name));
         if(matches) {state.activeTurnKey=observed.lastTurnKey;await save(state);}
       }
     } catch { /* navigation may briefly remove the turn */ }
@@ -645,9 +642,7 @@ async function recoverPendingCreation(browser,active,state) {
   const page=await pendingPage(browser,active.pending_new_marker,false);
   if(!page || !normalizeUrl(page.url())) return null;
   const snap=await chatSnapshot(page);
-  const submitted=snap.mode==='turns' ?
-    (snap.lastHasUser && snap.lastTurnKey!==state.baselineTurnKey) :
-    (snap.users>state.baselineUsers);
+  const submitted=state.dispatchAttempted && verifiedSubmission(state,snap);
   if(!submitted) return null;
   state.status='pending';
   state.sentAt=state.sentAt||now();
@@ -764,7 +759,7 @@ async function main({action,args}) {
       if(!state) {emit({success:true,status:'idle',request_id:null,...info()});return;}
       if(args.request_id && (!validId(args.request_id)||args.request_id!==state.request_id))
         fail('Unknown request ID for the selected conversation');
-      if(state.status==='uncertain') {
+      if(['uncertain','sending'].includes(state.status)) {
         browser=await chromium.connectOverCDP(cdp,{timeout:15000});
         const recoveryPage=await getPage(browser,'https://chatgpt.com/c/'+active.active_conversation_id,false);
         if(recoveryPage) {
@@ -850,4 +845,4 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     });
 }
 
-export {chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};
+export {matchesObservedUser,verifiedSubmission,chatSnapshot,responseStatus,attachImages,typeAndSend,composerText,getComposer,sendRequest,recoverUncertain,ensureTargetMaterialized,imagePayloads,visibleAttachments,visible};

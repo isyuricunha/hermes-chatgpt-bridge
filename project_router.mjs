@@ -8,7 +8,7 @@ import {dataDir} from './state_path.mjs';
 import {fileLock,tryFileLock} from './file_lock.mjs';
 import crypto from 'node:crypto';
 import {chromium} from 'playwright-core';
-import {chatSnapshot,responseStatus,recoverUncertain,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
+import {chatSnapshot,responseStatus,recoverUncertain,matchesObservedUser,attachImages,typeAndSend,imagePayloads,visibleAttachments,visible,composerText,getComposer} from './engine.mjs';
 
 const ROOT=dataDir;
 const ROUTES=path.join(ROOT,'routes-v07');
@@ -256,7 +256,10 @@ async function dispatch(page,args,rec,project) {
   state.sentAt=now();state.status='pending';
   try{
     const observed=await chatSnapshot(page,state);
-    if(observed.lastTurnKey&&observed.lastHasUser)state.activeTurnKey=observed.lastTurnKey;
+    const matched=state.expectedTextDigest?matchesObservedUser(state,observed.lastUserText):
+      state.expectedNames.length>0 && state.expectedNames.every(name=>observed.lastUserText.includes(name));
+    if(observed.lastTurnKey&&observed.lastHasUser&&observed.lastTurnKey!==state.baselineTurnKey&&matched)
+      state.activeTurnKey=observed.lastTurnKey;
   }catch{}
   await saveRoute(state);
  }catch(e){
@@ -317,19 +320,11 @@ async function readRoute(browser,rec,project,action){
    const id=chatIdFromPath(page.url(),project.id);
    if(id){rec={...rec,conversation_id:id};await saveRoute(rec)}
  }
- if(rec.status==='uncertain') {
+ if(['uncertain','sending'].includes(rec.status)) {
   if(!page)return rec;
-  // recoverUncertain saves into legacy global state; never invoke it directly.
-  // Apply its read-only matching guard but save only this project route.
-  if(!rec.dispatchAttempted)return rec;
-  const snap=await chatSnapshot(page,rec);
-  const text=tidy(snap.lastUserText||'');
-  const matches=rec.activeTurnKey?rec.activeTurnKey===snap.lastTurnKey:
-    (rec.expectedTextPreview && text.startsWith(rec.expectedTextPreview));
-  if(!snap.lastHasUser||!snap.lastTurnKey||!matches)return rec;
-  rec={...rec,status:'pending',sentAt:rec.sentAt||now(),
-    activeTurnKey:snap.lastTurnKey,recoveredFromUncertain:true};
-  delete rec.error;await saveRoute(rec);
+  const recovered=await recoverUncertain(page,rec,{persist:false});
+  if(recovered===rec)return rec;
+  rec=recovered;await saveRoute(rec);
  }
  if(!['pending','sending'].includes(rec.status)||!page)return rec;
  rec=await responseStatus(page,rec,action);
