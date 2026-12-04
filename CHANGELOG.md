@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.2.0 (2026-12-04)
+
+### Features
+
+- **skills**: Bundle native Hermes usage skill
+  ([`9758666`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/9758666c15bf75f15c47243c021a31175056e666))
+
+
 ## v1.1.7 (2026-12-03)
 
 ### Bug Fixes
