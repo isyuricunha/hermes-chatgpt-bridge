@@ -237,6 +237,7 @@ def handle(args: dict, *, session_id: str | None = None, **_: Any) -> str:
 
 
 def register(ctx:Any)->None:
+    ctx.register_skill('collaborating-with-chatgpt', Path(__file__).resolve().parent / "skills" / 'collaborating-with-chatgpt' / "SKILL.md", description='Collaborate in ChatGPT Projects and verify routed replies.')
     global _WAITER
     spec = importlib.util.spec_from_file_location("chatgpt_bridge_waiter_v09", ROOT / "waiter.py")
     if not spec or not spec.loader:
