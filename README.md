@@ -2,6 +2,16 @@
 
 Project-aware browser collaboration for [Hermes Agent](https://hermes-agent.nousresearch.com/), using a user-authorized, authenticated Chromium CDP connection. The plugin registers one tool, `chatgpt_chat`. No private ChatGPT HTTP endpoints or cookie extraction are used. This is unofficial UI automation, not an OpenAI API or a guarantee of unlimited access. Use only with an authorized account and in accordance with applicable service terms and limits.
 
+## Purpose and use cases
+
+Connect Hermes tasks to existing ChatGPT browser conversations using an authorized CDP session. Keep project identity, task routing and uncertain-send recovery explicit instead of relying on blind message retries.
+
+Typical use cases:
+
+- Request a second investigation in an existing ChatGPT Project.
+- Maintain separate collaboration conversations for parallel tasks.
+- Retrieve an earlier response or check the delivery status of an authorized message.
+
 ## Features
 
 - Explicit send, ask, status, read, and new/switch conversation actions.
