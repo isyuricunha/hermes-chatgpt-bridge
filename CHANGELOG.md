@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.2.1 (2026-12-10)
+
+### Bug Fixes
+
+- **routing**: Revalidate project identity after renames
+  ([`de27fcd`](https://github.com/isyuricunha/hermes-chatgpt-bridge/commit/de27fcd04b27d8788580187c505c2aed70d79131))
+
+
 ## v1.2.0 (2026-12-04)
 
 ### Features
