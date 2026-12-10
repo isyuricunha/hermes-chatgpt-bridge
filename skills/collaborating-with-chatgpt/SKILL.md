@@ -10,7 +10,7 @@ Use the registered chatgpt_chat tool for authorized collaboration through the au
 ## Route and send
 
 1. Use action=list_projects to resolve exact Project names. The list reflects the currently available sidebar, not necessarily every Project.
-2. In a real Hermes conversation, use action=bind_project with project or project_id to pin the session. Omit project and route on later calls. For an unbound external script, explicitly specify the Project and a stable route.
+2. In a real Hermes conversation, use action=bind_project with project or project_id to pin the session. Omit project and route on later calls. The binding uses the stable Project ID even after a rename; do not reuse an obsolete display name. If supplying both name and ID, the name must match the current Project. For an unbound external script, explicitly specify the Project and a stable route.
 3. Use action=ask with text for a reply, or action=send for a delivery receipt without waiting. Use action=new_chat when a fresh conversation is needed. Never move an existing route to a different Project implicitly.
 4. For images, use absolute authorized local image paths in images, or use_attached=true for files already staged through browser_upload. Do not combine the two mechanisms.
 

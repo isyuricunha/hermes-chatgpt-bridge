@@ -139,9 +139,10 @@ async function resolveProject(browser,args,prepared=null){
    fail('project must be a nonempty name up to 120 characters');
  if(!args.project&&!args.project_id)fail('Project mode requires project or project_id');
  if(args.project_id){
-  const cache=await readJson(path.join(ROUTES,'projects.json'),{projects:[]});
-  const p=(!args.project&&(cache.projects||[]).find(x=>x.id===args.project_id))||await inspectProject(browser,args.project_id,prepared);
-  if(args.project&&fold(p.name)!==fold(args.project))fail('Project name does not match project_id');
+  // The ID is stable across renames; cached display names are not. Verify
+  // the live Project and reuse its verified landing for first dispatch.
+  const p=await inspectProject(browser,args.project_id,prepared);
+  if(args.project&&fold(p.name)!==fold(args.project))fail('Project name does not match project_id; use the current name or omit the name when supplying the ID');
   return p;
  }
  const selected=selectProjectByName(await freshProjectRows(browser),args.project);

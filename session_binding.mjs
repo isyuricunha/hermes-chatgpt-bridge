@@ -87,8 +87,6 @@ export async function runSessionBound({action,args,cdp,sessionId}) {
   }
   const selected=await loadSessionBinding(sessionId);
   if(!selected)fail('Session binding did not persist');
-  if(args.project && String(args.project).normalize('NFKC').trim().toLowerCase()!==selected.project_name.normalize('NFKC').trim().toLowerCase())
-    fail('This Hermes session is bound to a different Project. Use bind_project explicitly to change.');
   if(args.project_id && args.project_id!==selected.project_id)
     fail('This Hermes session is bound to a different Project. Use bind_project explicitly to change.');
   if(args.route && args.route!==selected.route)
@@ -100,10 +98,13 @@ export async function runSessionBound({action,args,cdp,sessionId}) {
     const receipt=await readJson(path.join(dataDir,'routes-v07','receipts',args.request_id+'.json'),null);
     if(!receipt||receipt.lane!==selected.route)
       fail('Request ID does not belong to this Hermes session binding');
-    return await runRouted({action,args:{request_id:args.request_id},cdp,ownerRoute:selected.route});
+    return await runRouted({action,args:{request_id:args.request_id,
+      ...(args.project?{project:args.project,project_id:receipt.project_id}:{}),
+      ...(args.project_id?{project_id:args.project_id}:{})},cdp,ownerRoute:selected.route});
   }
-  // The route is owned by this Hermes session. Model-visible args cannot override it.
-  return await runRouted({action,args:{...args,project_id:selected.project_id,route:selected.route,
-       project:undefined},cdp,ownerRoute:selected.route});
+  // The route and ID are owned by this session. An explicit display name is
+  // checked against the live ID by the router, not the historical binding.
+  return await runRouted({action,args:{...args,project_id:selected.project_id,route:selected.route},
+       cdp,ownerRoute:selected.route});
  }finally{if(release)await release()}
 }

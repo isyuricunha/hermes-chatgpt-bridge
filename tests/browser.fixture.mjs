@@ -266,3 +266,32 @@ test('verified Project landing is reused without a second navigation or losing r
   for(const [url,handler] of routes)await context.unroute(url,handler);
  }
 });
+
+
+test('stable Project ID revalidates a renamed Project instead of using its cached title',async()=>{
+ const {resolveProject,getProjectChat}=await import('../project_router.mjs');
+ const {dataDir}=await import('../state_path.mjs');
+ const pid='g-p-'+'d'.repeat(32),oldName='Former Project',name='Renamed Project';
+ const home='https://chatgpt.com/g/'+pid,landing=home+'/project';
+ const sidebar='<div data-app-action-sidebar-project-id="'+pid+'" data-app-action-sidebar-project-label="'+name+'"></div>';
+ const markup=sidebar+'<button aria-label="Change icon and color for '+name+'"></button><div role="textbox" aria-label="New chat in '+name+'" contenteditable="true"></div>';
+ const cache=path.join(dataDir,'routes-v07','projects.json');
+ await fs.mkdir(path.dirname(cache),{recursive:true});
+ await fs.writeFile(cache,JSON.stringify({projects:[{id:pid,name:oldName}]}));
+ const handler=r=>r.fulfill({status:200,contentType:'text/html',body:'<script>history.replaceState(null,"",'+JSON.stringify(landing)+')</script>'+markup});
+ const prepared={page:null};let adopted;
+ try{
+  await context.route(home,handler);
+  const project=await resolveProject(browser,{project_id:pid},prepared);
+  assert.deepEqual(project,{id:pid,name});
+  const verified=prepared.page;assert.ok(verified);
+  adopted=await getProjectChat(browser,project,null,true,crypto.randomUUID(),prepared);
+  assert.equal(adopted,verified);
+  assert.equal(await adopted.getByRole('textbox',{name:'New chat in '+name,exact:true}).count(),1);
+  assert.deepEqual(await resolveProject(browser,{project_id:pid,project:name}),{id:pid,name});
+  await assert.rejects(resolveProject(browser,{project_id:pid,project:oldName}),/Project name does not match project_id/);
+ }finally{
+  await adopted?.close().catch(()=>{});await prepared.page?.close().catch(()=>{});
+  await context.unroute(home,handler);await fs.rm(cache,{force:true});
+ }
+});

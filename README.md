@@ -115,7 +115,7 @@ Each active Project conversation is owned by one route. Use that route to
 continue it; create a new conversation for independent work. Archived request
 snapshots remain readable without changing the active conversation.
 
-Project listing reports the current authenticated sidebar snapshot in one browser navigation. It does not enumerate hidden Projects or return stale cached names. Use an explicit Project ID for a Project not currently listed; its page is verified before use.
+Project listing reports the current authenticated sidebar snapshot in one browser navigation. It does not enumerate hidden Projects or return stale cached names. Use an explicit Project ID for a Project not currently listed; its page is verified before use. Project IDs remain stable across renames: the bridge revalidates the current title before routing, and bound sessions keep their original ID and lane. Omit the display name on subsequent bound calls; if supplying both name and ID, use the current title.
 
 ### Recovering saved composer drafts
 
