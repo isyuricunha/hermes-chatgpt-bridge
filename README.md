@@ -23,7 +23,7 @@ Typical use cases:
 ## Requirements
 
 - Linux with util-linux `flock` and mounted procfs, Python 3.10+, Node.js 22+ and npm.
-- Hermes Agent with plugin registration and gateway injection APIs; tested against the installed Hermes runtime only when explicitly noted.
+- Hermes Agent 1.0.0 or a compatible later 1.x release with native plugin registration and gateway injection APIs. The optional watcher uses version-sensitive gateway internals; verify it on your exact release.
 - An already authenticated Chromium browser accessible through `browser.cdp_url`. Secure this privileged endpoint; never expose it publicly.
 - The plugin ships no browser credentials, conversations, cookies or deployment-specific configuration.
 
