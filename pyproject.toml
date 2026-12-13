@@ -4,21 +4,3 @@ version = "1.2.1"
 description = "Project-aware ChatGPT browser collaboration for Hermes Agent."
 requires-python = ">=3.10"
 dependencies = []
-
-[tool.semantic_release]
-version_toml = ["pyproject.toml:project.version"]
-version_variables = ["plugin.yaml:version"]
-tag_format = "v{version}"
-commit_message = "chore(release): {version} [skip ci]"
-
-[tool.semantic_release.branches.main]
-match = "main"
-prerelease = false
-
-[tool.semantic_release.changelog]
-mode = "update"
-insertion_flag = "<!-- version list -->"
-
-[tool.semantic_release.changelog.default_templates]
-changelog_file = "CHANGELOG.md"
-mask_initial_release = false

@@ -136,3 +136,11 @@ Project sends reuse the freshly verified landing tab when a new conversation is 
 ## Bundled Hermes skill
 
 The plugin registers the read-only skill `chatgpt-bridge:collaborating-with-chatgpt` when enabled. Hermes exposes it in the skill catalog; load it with `skill_view` when relevant. No separate installation is required.
+
+## Release automation
+
+After the test jobs pass on `main`, the workflow runs `@semantic-release/core` with locked dependencies under `release/`. Conventional Commits determine the next stable version. A release updates the version stamps and changelog, then verifies the Git tag and GitHub release. CI and documentation changes alone do not require a version bump.
+
+Run `node --test release/manifest.test.mjs` from the checkout root with Node.js 26 to check version handling without publishing. After a release, fast-forward a clean development checkout with `git pull --ff-only`. Update the installed plugin separately with `hermes plugins update chatgpt-bridge`.
+
+If publication stops after a version commit, compare the tested commit, changelog, tag, Git notes and GitHub release before retrying. Restore only missing artifacts from the verified release commit. Never move a published tag.
